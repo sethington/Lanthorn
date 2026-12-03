@@ -12,7 +12,8 @@
     "world": "sh scripts/build-world.sh --stage",
     "bundle": "sh scripts/build-world.sh --stage && tauri build --config src-tauri/tauri.release.conf.json",
     "lanthorn": "node --experimental-strip-types --no-warnings scripts/lanthorn.mjs",
-    "test:director": "node --experimental-strip-types --no-warnings scripts/test-director.ts"
+    "test:director": "node --experimental-strip-types --no-warnings scripts/test-director.ts",
+    "test:stats": "node --experimental-strip-types --no-warnings scripts/test-stats.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

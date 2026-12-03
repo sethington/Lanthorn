@@ -260,6 +260,18 @@ A package is untrusted input, so the app checks everything when it loads one, no
 | `examples/` | An example package. |
 | `docs/spec.md` | Design decisions: what's built, what's planned, and why. |
 
+## Your reading
+
+The **Stats** button in the reader opens a picture of how you read. It is counted from what you do, kept on this computer and never sent anywhere.
+
+- **Overview:** a calendar of the last 26 weeks, minutes a week and a day against your goal, when you read (hour of the day, day of the week), sittings and your best day.
+- **Pace:** words a minute by day, by sitting and by chapter, where in a chapter you lingered, and about how long the book has left at your pace.
+- **Depth:** how much of the book you read at a reading pace, how much you skimmed past (a jump or a fast scroll), how far you have been, the scenes seen and the time spent steering the camera in the world.
+- **Immersion:** a score for each second of reading: the world on screen, sound on, steady reading (no skipping about) and nothing open over the page. Plus *flow*, the share of time spent in unbroken stretches of five minutes or more.
+- **Keep going:** a daily goal (5 to 60 minutes), a streak of days that met it, levels (time earns experience, and immersed time earns it faster) and badges. Time counts only while the window is in front and you are scrolling, typing or pointing; after 25 seconds of nothing it stops.
+
+`npm run test:stats` checks the counting.
+
 ## Writing
 
 Lanthorn is also a Markdown editor (Library → New document, or Edit on any Markdown or text book). It has the usual editing tools: a

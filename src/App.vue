@@ -5,6 +5,8 @@ import Editor from "./Editor.vue";
 import ReaderImage from "./ReaderImage.vue";
 import Settings from "./Settings.vue";
 import Cutscene from "./Cutscene.vue";
+import Stats from "./Stats.vue";
+import { Tracker, browserStore, type Event as StatEvent } from "./lib/stats";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
 import { engine, setSound, soundLevel, soundOn, soundReady } from "./lib/audio";
@@ -135,6 +137,7 @@ function buildChaps(b: Book) {
     return c;
   });
   sentences.value = all;
+  buildWordPrefix(all);
   opacities.value = all.map(() => 0.15);
   sentenceEls.value = [];
   for (const k of Object.keys(heights)) delete heights[Number(k)];
@@ -154,6 +157,7 @@ async function openBook(id: string, startChapter?: number) {
   renderGen++; // work for the book we're leaving is abandoned
   useBook(b.id);
   judgeUseBook(b.id);
+  tracker.open(b.id);
   filmReady.value = false;
   restoring = true;
   book.value = b;
@@ -301,6 +305,38 @@ const curSid = ref(0); // the sentence under the reading line
 const filmReady = ref(false); // the chapter is open and the reader's place is restored: only then does the world start
 
 const curFrac = ref(0); // how far through that sentence
+
+// --- reading statistics: once a second, where the reader is and what the screen shows; lib/stats.ts counts it
+const tracker = new Tracker(browserStore());
+const statsOpen = ref(false);
+const cutRef = ref<InstanceType<typeof Cutscene> | null>(null);
+let wordPre = new Uint32Array(1); // words before each sentence (and the whole book's at the end)
+function buildWordPrefix(all: Sentence[]) {
+  wordPre = new Uint32Array(all.length + 1);
+  all.forEach((s, i) => { wordPre[i + 1] = wordPre[i] + (s.text.match(/\S+/g)?.length ?? 0); });
+}
+let lastInput = Date.now();
+for (const ev of ["scroll", "wheel", "keydown", "pointerdown", "pointermove", "touchstart"]) window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+const toasts = ref<{ id: number; text: string; kind: string }[]>([]);
+let toastId = 0;
+function toast(e: StatEvent) { const id = ++toastId; toasts.value.push({ id, text: e.text, kind: e.kind }); setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, 6000); }
+function statsTick() {
+  const b = book.value, c = chaps.value[chapterIdx.value];
+  if (!b || !c || !sentences.value.length) return;
+  const sid = Math.max(0, Math.min(curSid.value, sentences.value.length - 1));
+  const gpos = wordPre[sid] + curFrac.value * (wordPre[sid + 1] - wordPre[sid]);
+  const chStart = wordPre[c.base];
+  const ui = cutRef.value?.ui;
+  const now = Date.now();
+  const sc = llmScenes.value[activeIdx.value];
+  for (const e of tracker.tick({
+    now, book: b.id, ch: c.idx, chWords: wordPre[c.base + c.nsent] - chStart, pos: gpos - chStart, gpos, total: wordPre[wordPre.length - 1],
+    active: view.value === "reader" && !statsOpen.value && document.visibilityState === "visible" && document.hasFocus(), idleMs: now - lastInput,
+    world: !!ui?.up, sound: soundOn.value && soundReady.value, controlling: !!ui?.controlling, panels: showDetails.value, scene: sc ? `${c.key}:${sc.from}` : null,
+  })) toast(e);
+}
+window.addEventListener("beforeunload", () => tracker.save());
+(window as any).__stats = tracker; // (development: look at, or fill, the reading log)
 
 // --- dev: the critic. Visits each stage cue of this chapter, takes a picture of the world there and asks a vision model whether it
 // shows what the text describes. Findings go to the debug log (and the cache), to tune the cue prompt and the cue code with.
@@ -732,6 +768,7 @@ function onEscape(e: KeyboardEvent) {
 }
 
 onMounted(async () => {
+  timers.push(window.setInterval(statsTick, 1000));
   // Lanthorn > Settings… (⌘,) in the macOS menu bar; only exists inside the app
   if ("__TAURI_INTERNALS__" in window) {
     listen("open-settings", () => { view.value = "settings"; }).then((u) => unlistenMenus.push(u));
@@ -791,9 +828,12 @@ function setEl(el: unknown, i: number) {
     <button v-if="view === 'reader'" class="pill" title="Your books (⌘O)" @click="view = 'library'">Library</button>
     <button v-if="view === 'reader' && editable" class="pill" title="Edit this document" @click="editDoc(book!.id)">Edit</button>
     <button v-if="view === 'reader'" class="pill" :class="{ on: showDetails }" title="Scene details" @click="toggleDetails">Details<template v-if="llmScenes.length"> · {{ llmScenes.length }}</template></button>
+    <button v-if="view === 'reader'" class="pill" title="Your reading: pace, depth, immersion, streaks" @click="statsOpen = true">Stats</button>
     <button v-if="view === 'reader'" class="pill" :class="{ on: soundOn }" :title="soundOn ? 'Sound on: click to mute' : 'Turn sound on'" @click="setSound(!soundOn)">Sound {{ !soundOn ? "off" : soundReady ? "on" : "on · click to start" }}</button>
     <button class="pill" :title="view === 'settings' ? 'Back to reading' : 'Model settings'" @click="view = view === 'settings' ? 'reader' : 'settings'; if (view === 'reader') reloadSettings()">{{ modelBadge }}</button>
   </div>
+  <Stats v-if="statsOpen" :tracker="tracker" :book-id="book?.id ?? ''" :book-title="meta.title" :chapters="(book?.chapters ?? []).map((c) => c.title)" :total-words="wordPre[wordPre.length - 1]" @close="statsOpen = false" />
+  <div class="toasts"><div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind"><b>{{ t.kind === "badge" ? "Badge" : t.kind === "level" ? "Level up" : t.kind === "streak" ? "Streak" : "Goal" }}</b> {{ t.text }}</div></div>
   <Settings v-if="view === 'settings'" @close="view = book ? 'reader' : 'library'; reloadSettings()" />
   <Library v-if="view === 'library'" :current-id="book?.id" @open="openBook($event)" @edit="editDoc($event)" @edit-file="editFile($event)" @new="editDoc(null)" @close="view = 'reader'" />
   <Editor v-if="view === 'editor'" :key="editorKey" :doc-id="editorDoc" :file="editorFile" @open-file="editFile($event)" @close="view = 'library'" @read="openBook($event)" @open-doc="editDoc($event)" />
@@ -825,6 +865,7 @@ function setEl(el: unknown, i: number) {
     <section class="stage">
       <div class="stagebox">
         <Cutscene
+          ref="cutRef"
           v-if="book && filmReady && llmScenes.length && view === 'reader'"
           :key="book.id"
           :sentences="sentences"
@@ -936,6 +977,10 @@ html.world, html.world body, html.world #app { background: transparent !importan
 .topbar { position: fixed; top: 8px; right: 12px; z-index: 20; display: flex; gap: 6px; }
 .pill { font: 11px ui-monospace, Menlo, monospace; color: #8b8f99; background: rgba(15, 17, 21, 0.75); border: 1px solid #23262d; border-radius: 99px; padding: 2px 10px; cursor: pointer; }
 .pill:hover { color: var(--ink); border-color: #3a3f4a; }
+.toasts { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 60; display: grid; gap: 6px; pointer-events: none; }
+.toast { font: 12px ui-monospace, Menlo, monospace; color: #e9e6dd; background: rgba(20, 22, 27, 0.95); border: 1px solid #5a4a22; border-radius: 99px; padding: 6px 16px; animation: toastin 0.4s ease; }
+.toast b { color: #c9a54a; margin-right: 8px; font-weight: 600; }
+@keyframes toastin { from { opacity: 0; transform: translateY(-8px); } }
 .pill.play { color: #c9a54a; border-color: #5a4a22; }
 .pill.on { color: #c9a54a; border-color: #5a4a22; }
 .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(380px, 92%); background: rgba(12, 14, 18, 0.95); backdrop-filter: blur(8px); border-left: 1px solid #1f232a; padding: 44px 14px 14px; overflow-y: auto; z-index: 5; box-sizing: border-box; font: 12px system-ui, sans-serif; }
