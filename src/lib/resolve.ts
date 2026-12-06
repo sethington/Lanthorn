@@ -18,7 +18,7 @@ const TEXTURES = (catalog as any).textures as Tagged[];
 
 export type Placed = { id: string; file: string; pos: [number, number, number]; rotY: number; scale: number; label: string; parts?: import("./props").Part[] };
 type SkyRef = { id: string; file: string };
-export type Creature = { /** a real low-poly model of it (src/catalog/creatures.json), else it is built from the book's words */ model?: string; species: string; cls: "quad" | "bird" | "snake"; size: number; body: string; belly: string; dark: string; ears: "long" | "round" | "point" | "floppy" | "none"; tail: "puff" | "long" | "bushy" | "short" | "none"; snout: "short" | "long" | "beak" | "flat"; dress?: string; legs: number };
+export type Creature = { /** a sea bird's wingspan in metres: drawn long-winged and gliding */ wings?: number; /** a real low-poly model of it (src/catalog/creatures.json), else it is built from the book's words */ model?: string; species: string; cls: "quad" | "bird" | "snake"; size: number; body: string; belly: string; dark: string; ears: "long" | "round" | "point" | "floppy" | "none"; tail: "puff" | "long" | "bushy" | "short" | "none"; snout: "short" | "long" | "beak" | "flat"; dress?: string; legs: number };
 export type Fig = {
   ref: string;
   kind: "man" | "woman" | "eloi" | "generic" | "creature";
@@ -34,7 +34,7 @@ export type Fig = {
   walk: [number, number, number, number] | null; // x0, z0, x1, z1 over the scene
   scale: number;
   /** what they wear and look like, from the book's own description of them */
-  look?: { coat: string; vest: string; trou: string; boot: string; hair: string; skin: string; old: boolean; beard?: boolean; robe?: boolean; headcloth?: string; /** written by the model: a skirt or gown, and what is worn or carried */ custom?: boolean; skirt?: { len: number; flare: number; c: string }; items?: OutfitItem[] };
+  look?: { coat: string; vest: string; trou: string; boot: string; hair: string; skin: string; old: boolean; beard?: boolean; robe?: boolean; headcloth?: string; /** the outline of the head */ hairLen?: "bald" | "short" | "long" | "bun"; longBeard?: boolean; /** written by the model: a skirt or gown, and what is worn or carried */ custom?: boolean; skirt?: { len: number; flare: number; c: string }; items?: OutfitItem[] };
   /** what this character does, in the world's 0..1 progress: sit, stand, crouch, walk_to (with a target), reach, use_lever, gesture, look_at, turn */
   acts?: { p0: number; p1: number; do: string; tx?: number; tz?: number }[];
 };
@@ -272,6 +272,23 @@ function genericCreature(t: string): Creature {
   return { species: "creature", cls: "quad", size: 0.8, ears: "point", tail: "long", snout: "short", legs: 4, body, belly: mixHexC(body, "#f2eee4", 0.45), dark: mixHexC(body, "#1a1612", 0.5) };
 }
 /** Who this is, from the book's description of them: which body, how old, what they wear. Seeded by name so the same person always looks the same. */
+/** A sea bird's wingspan in metres, or 0 for any other bird: these are drawn long-winged and in the air, not as a garden bird. */
+export function seaWings(who: string, place: string): number {
+  const t = who.toLowerCase().replace(/_/g, " ");
+  if (/albatross/.test(t)) return 2.3;
+  if (/\b(sea ?gulls?|gulls?|petrels?|gannets?|terns?|shearwaters?)\b/.test(t)) return 1.1;
+  if (/\bsea[- ]?birds?\b/.test(t) || (/\b(great|huge|large|vast|pale|white)\b[^.]*\bbird\b/.test(t) && /\b(sea|ocean|waves?|raft|ship|deck)\b/.test(place.toLowerCase()))) return 1.8;
+  return 0;
+}
+/** How long the hair hangs and the beard grows, from the words: only the outline of a head shows in some looks. */
+export function headShape(t: string, body: string, old: boolean, beard: boolean): { hairLen: "bald" | "short" | "long" | "bun"; longBeard?: true } {
+  const bald = /\bbald(ing|-headed| head)?\b/.test(t);
+  const long = /\b(long|flowing|loose|streaming)\b[a-z, -]{0,20}\b(hair|locks|tresses)\b|\b(long-haired|ringlets|braids?|plaits?|pigtails?)\b/.test(t);
+  const longBeard = beard && (old || /\b(long|great|bushy|flowing)\b[a-z, -]{0,20}\bbeard\b/.test(t));
+  const hairLen = bald ? "bald" : long || (old && beard) ? "long" : body === "woman" ? "bun" : "short";
+  return { hairLen, ...(longBeard ? { longBeard: true as const } : {}) };
+}
+
 export function personLook(ref: string, desc: string, rnd: () => number): { body: "man" | "woman" | "kid"; look: NonNullable<Fig["look"]> } {
   const t = `${ref.replace(/_/g, " ")} ${desc}`.toLowerCase();
   const she = /\b(she|her|woman|women|girl|lady|mrs|miss|ms|mother|daughter|queen|wife|madam|aunt|sister|widow|maid|housekeeper|actress|duchess|countess|princess)\b/.test(t);
@@ -296,9 +313,10 @@ export function personLook(ref: string, desc: string, rnd: () => number): { body
   const hairMap: Record<string, string> = { black: "#1f1b18", brown: "#4a3626", blond: "#c7a65a", blonde: "#c7a65a", golden: "#d6b45c", flaxen: "#d6b45c", red: "#8a3a22", ginger: "#a2481f", auburn: "#6e3320", grey: "#9a9a9a", gray: "#9a9a9a", white: "#e2e0da", silver: "#c4c4c4", dark: "#2a2220" };
   const hair = old && !hairWord ? "#b9b6b0" : hairMap[hairWord ?? ""] ?? pick(["#4a3626", "#2a2220", "#6a4a2e", "#8a6a3e", "#1f1b18"]);
   const skin = /\b(pale|fair|white-skinned)\b/.test(t) ? "#ecc9ad" : /\b(dark-skinned|black-skinned|dark skin|ebony)\b/.test(t) ? "#8a5a3c" : /\b(tanned|swarthy|olive|brown-skinned|sunburnt|weathered)\b/.test(t) ? "#c08e66" : pick(["#e8c39d", "#d7b08f", "#c99a73", "#e3bd9f", "#b98458", "#f0d2b3"]);
+  const look = { coat: cloth, vest: mixHexC(cloth, "#d8cba8", 0.45), trou: body === "woman" ? cloth : mixHexC(cloth, "#2a2a2e", 0.55), boot: "#2a211b", hair, skin, old, ...(robe ? { robe: true } : {}), ...(veil ? { headcloth: mixHexC(cloth, "#e8e0cc", 0.55) } : {}), ...(body === "man" && (/\b(beard|bearded|whisker|whiskers|unshaven|stubble|sailor|seaman|pirate|buccaneer|captain|bearded|sea-dog|patriarch|prophet|elder|hermit|wizard|moses|noah|abraham|isaac|jacob)\b/.test(t) || (old && rnd() < 0.4)) ? { beard: true } : {}) };
   return {
     body,
-    look: { coat: cloth, vest: mixHexC(cloth, "#d8cba8", 0.45), trou: body === "woman" ? cloth : mixHexC(cloth, "#2a2a2e", 0.55), boot: "#2a211b", hair, skin, old, ...(robe ? { robe: true } : {}), ...(veil ? { headcloth: mixHexC(cloth, "#e8e0cc", 0.55) } : {}), ...(body === "man" && (/\b(beard|bearded|whisker|whiskers|unshaven|stubble|sailor|seaman|pirate|buccaneer|captain|bearded|sea-dog|patriarch|prophet|elder|hermit|wizard|moses|noah|abraham|isaac|jacob)\b/.test(t) || (old && rnd() < 0.4)) ? { beard: true } : {}) },
+    look: { ...look, ...headShape(t, body, old, !!(look as { beard?: boolean }).beard) },
   };
 }
 
@@ -629,6 +647,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
       const cr = creatureLook(sj.ref, cdesc, rng(hash(`${sj.ref}:look`))) ?? genericCreature(`${sj.ref} ${cdesc}`);
       const bm = cr.model ? (beasts as any)[cr.model] : null;
       const rig = bm ? ({ parts: [], gait: "walk", height: Math.max(bm.height, bm.len * 0.55) * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()), body: bm.height * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) } as Rig) /* (framed to fit its length as well as its height) */ : opts.rigs?.[sj.ref] ?? rigFor({ ...cr, ears: cr.ears, species: cr.species });
+      const wings = cr.cls === "bird" ? seaWings(`${sj.ref} ${cdesc}`, bible.locations.find((l) => l.id === scene.location)?.desc ?? "") : 0;
+      if (wings) { figures.push({ ref: sj.ref, kind: "creature", creature: { ...cr, wings, body: "#e9e6df" }, rig: { parts: [], gait: "fly", height: 1.2, body: 0.3 } as unknown as Rig, pose: "standing", x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: 1 }); continue; }
       figures.push({ ref: sj.ref, kind: "creature", creature: bm ? { ...cr, ...({ modelInfo: { name: cr.model, file: `creatures/${cr.model}.glb`, scale: bm.scale * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()), yaw: bm.yaw, idle: bm.idle ?? bm.any, walk: bm.walk ?? bm.idle ?? bm.any, jump: bm.jump } } as any) } : cr, rig, pose: pose === "seated" || pose === "crouch" ? "standing" : pose, x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: Math.max(0.3, Math.min(3, rig.height * 0.6)) });
       continue;
     }
@@ -1116,7 +1136,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt138";
+export const RUNTIME_VERSION = "rt139";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {

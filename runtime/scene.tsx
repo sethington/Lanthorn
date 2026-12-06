@@ -327,6 +327,37 @@ function ModelBeast({ fig, ax, az, yawA, walking, f, ges }: { fig: any; ax: numb
     </Entity>
   );
 }
+/** A long-winged sea bird hanging on the air beside its place: a few slow beats, then a glide. */
+function Seabird({ fig, ax, az, yawA, f }: { fig: any; ax: number; az: number; yawA: number; f: number }) {
+  const span: number = fig.creature.wings, s = span / 2;
+  const t = f / R.fps;
+  const beat = 0.2 + 0.8 * smooth(0.1, 0.7, Math.sin(t * 0.75)); // flapping fades in and out
+  const w = t * 5.2;
+  const a1 = 0.2 + 0.34 * beat * Math.sin(w), a2 = -0.14 + 0.38 * beat * Math.sin(w - 1.1);
+  const y = 1.5 + Math.sin(t * 0.9) * 0.12 - 0.05 * beat * Math.sin(w);
+  const white = fig.creature.body ?? "#e9e6df", tip = "#4a4a50";
+  // turned nearly to the camera and nose up, so the whole span shows against the sky whichever way it was going
+  const toCam = Math.atan2(C0[0] - ax, C0[2] - az), side = Math.sin(yawA - toCam) < 0 ? -1 : 1;
+  return (
+    <Entity transform={at(ax + Math.sin(t * 0.37) * 0.16, y, az + Math.cos(t * 0.29) * 0.12, Quat.fromEuler("YXZ", -0.5, toCam + side * 0.2, Math.sin(t * 0.6) * 0.14))}>
+      <Blob p={[0, 0, 0]} r={[0.085 * s, 0.085 * s, 0.27 * s]} c={white} />
+      <Blob p={[0, 0.05 * s, 0.26 * s]} r={[0.062 * s, 0.06 * s, 0.08 * s]} c={white} />
+      <Blob p={[0, 0.035 * s, 0.37 * s]} r={[0.022 * s, 0.024 * s, 0.085 * s]} c="#c9a45a" />
+      <Blob p={[0, 0.022 * s, 0.435 * s]} r={[0.016 * s, 0.026 * s, 0.018 * s]} c="#c9a45a" />
+      <Blob p={[0, 0, -0.29 * s]} r={[0.085 * s, 0.018 * s, 0.14 * s]} c={white} />
+      {[-1, 1].map((sd) => (
+        <Entity key={sd} transform={at(sd * 0.06 * s, 0.025 * s, 0.03 * s, rot(0, 0, sd * a1))}>
+          <Blob p={[sd * 0.24 * s, 0, 0]} r={[0.31 * s, 0.036 * s, 0.13 * s]} c={white} />
+          <Entity transform={at(sd * 0.47 * s, 0, 0, rot(0, sd * 0.22, sd * a2))}>
+            <Blob p={[sd * 0.2 * s, 0, -0.015 * s]} r={[0.3 * s, 0.028 * s, 0.1 * s]} c={white} />
+            <Blob p={[sd * 0.46 * s, 0, -0.05 * s]} r={[0.13 * s, 0.016 * s, 0.04 * s]} c={tip} />
+          </Entity>
+        </Entity>
+      ))}
+    </Entity>
+  );
+}
+
 type Q4 = [number, number, number, number];
 const qMul = (a: Q4, b: Q4): Q4 => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 /** how much of the idle clip each joint takes (the legs and hips take none: a sitter's stay seated, feet stay planted) */
@@ -408,6 +439,7 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
     else if (GESTS.has(a.do) && env > 0.001) ges = { k: a.do === "gesture" ? "talk" : a.do, e: env };
   }
   const walking = pose === "walking" || (from === "walking" && k < 0.5);
+  if (fig.kind === "creature" && fig.creature?.wings) return <Seabird fig={fig} ax={ax} az={az} yawA={yawA} f={f} />;
   if (fig.kind === "creature" && fig.creature?.modelInfo) return <ModelBeast fig={fig} ax={ax} az={az} yawA={yawA} walking={walking} f={f} ges={ges} />;
   if (fig.kind === "creature") return <RigFig fig={fig} ax={ax} az={az} yawA={yawA} walking={walking} f={f} ges={ges} look={look} />;
   const seated = pose === "seated" || (from === "seated" && k < 0.5);
@@ -621,6 +653,34 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
               </Entity>
             );
           })}
+          {LANTERN && !fig.look?.headcloth && !(fig.look?.items ?? []).some((it: any) => it.at === "head") && (() => {
+            // in silhouette only the outline tells who this is: hair and beard are given shape, turning with the head
+            const jt = (skinJoints(skel, annyPose(skel, P)) as any[]).find((j) => j.name === "head");
+            if (!jt) return null;
+            const beard = !!fig.look?.beard;
+            const len = fig.look?.hairLen ?? (woman ? "bun" : fig.look?.old && beard ? "long" : "short");
+            const hc = fig.look?.hair ?? C.hair;
+            // a point on the head, in the body's frame: what hangs from it hangs straight down however the head is tipped
+            const on = (x: number, y: number, z: number): V3 => {
+              const q: any = jt.rot, [qx, qy, qz, qw] = Array.isArray(q) ? q : [q.x, q.y, q.z, q.w];
+              const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+              return [jt.pos[0] + x + qw * tx + qy * tz - qz * ty, jt.pos[1] + y + qw * ty + qz * tx - qx * tz, jt.pos[2] + z + qw * tz + qx * ty - qy * tx];
+            };
+            const back = on(0, 0.085, -0.055), chin = on(0, 0.012, 0.085);
+            return (
+              <>
+                <Entity transform={at(jt.pos[0], jt.pos[1], jt.pos[2], jt.rot)}>
+                  {len !== "bald" && <Blob p={[0, 0.125, -0.012]} r={[0.098, 0.088, 0.112]} c={hc} />}
+                  {len === "bun" && <Blob p={[0, 0.1, -0.125]} r={[0.058, 0.055, 0.055]} c={hc} />}
+                  {beard && <Blob p={[0, 0.004, 0.09]} r={[0.064, 0.062, 0.062]} c={hc} />}
+                </Entity>
+                {len === "long" && <Blob p={[back[0], back[1] - 0.07, back[2]]} r={[0.098, 0.14, 0.085]} c={hc} />}
+                {len === "long" && <Blob p={[back[0], back[1] - 0.17, back[2]]} r={[0.12, 0.085, 0.085]} c={hc} />}
+                {beard && (fig.look?.longBeard ?? fig.look?.old) && <Blob p={[chin[0], chin[1] - 0.045, chin[2] + 0.005]} r={[0.056, 0.075, 0.052]} c={hc} />}
+                {beard && (fig.look?.longBeard ?? fig.look?.old) && <Blob p={[chin[0], chin[1] - 0.11, chin[2] + 0.012]} r={[0.03, 0.07, 0.028]} c={hc} />}
+              </>
+            );
+          })()}
           {fig.look?.headcloth && (
             <>
               <Blob p={[hj[0], hj[1] + 0.145, hj[2] - 0.01]} r={[0.112, 0.088, 0.12]} c={fig.look.headcloth} rough={0.95} />
