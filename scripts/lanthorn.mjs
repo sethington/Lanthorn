@@ -49,7 +49,7 @@ function check(files) {
   if (m.format !== "lanthorn" || m.version !== 1) err(`format must be "lanthorn" and version 1 (got ${m.format} v${m.version}).`);
   if (!ID.test(m.id ?? "")) err(`"id" must be lowercase letters, digits, - or _ (max 64), starting with a letter or digit.`);
   if (!m.title || !String(m.title).trim()) err(`"title" is required.`);
-  const STYLES = ["cinematic", "storybook", "cartoon", "dream", "noir", "pixel"];
+  const STYLES = ["lantern", "cinematic", "storybook", "cartoon", "dream", "noir", "pixel"];
   if (m.style !== undefined && !STYLES.includes(m.style)) err(`"style" must be one of ${STYLES.join(", ")}.`);
   for (const c of m.chapters ?? []) if (c?.style !== undefined && !STYLES.includes(c.style)) err(`chapter "${c.id}": "style" must be one of ${STYLES.join(", ")}.`);
   if (!Array.isArray(m.chapters) || !m.chapters.length) err(`"chapters" needs at least one chapter.`);

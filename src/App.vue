@@ -23,7 +23,7 @@ import { applyWriter, fixedBible, makePlan, promptFor } from "./lib/writer";
 import { describeCue, judgeSpent, judgeUseBook, judgeSettings, memory as judgeMemory } from "./lib/judge";
 import { fmtTokens, recordChapterUsage, tokensOf, usage, useBook } from "./lib/usage";
 import Progress from "./Progress.vue";
-import { DEFAULT_STYLE, STYLES, STYLE_SYSTEM, defaultStyle, effectiveStyle, getChapterOverride, getOverride, heuristicStyle, isStyle, parseStyle, sampleOf, setChapterOverride, setOverride, styleLabel, styleUser, type StyleId, type StyleSource } from "./lib/style";
+import { DEFAULT_STYLE, STYLES, STYLE_SYSTEM, defaultStyle, effectiveStyle, getChapterOverride, getOverride, heuristicStyle, isStyle, parseStyle, sampleOf, setChapterOverride, setOverride, sceneStyle, styleLabel, styleUser, type StyleId, type StyleSource } from "./lib/style";
 
 /** A sentence with $LaTeX$ in it, cut into plain text and typeset formulas (so a math book reads as math, not as markup). */
 const mathCache = new Map<string, { text?: string; tex?: string; html?: string }[]>();
@@ -411,7 +411,8 @@ function styleFor(s: LlmScene): StyleId {
   const ci = s.ch ?? 0;
   const ch = book.value?.chapters[ci];
   const over = ci === chapterIdx.value ? styleChapterOver.value : book.value ? getChapterOverride(book.value.id, ch?.id ?? "") : null;
-  return effectiveStyle({ chapter: over, book: styleOver.value, def: defaultStyle.value, pkgChapter: ch?.style, pkgBook: book.value?.package?.style, picked: styleAuto.value.id }).id;
+  const e = effectiveStyle({ chapter: over, book: styleOver.value, def: defaultStyle.value, pkgChapter: ch?.style, pkgBook: book.value?.package?.style, picked: styleAuto.value.id });
+  return e.source === "picked" ? sceneStyle(e.id, s) : e.id;
 }
 const JOB_NAME: Record<string, string> = { scan: "Book scan", bible: "Story bible", scene: "Scenes", judge: "Picture judge", author: "Outfits and props", design: "Animals and creatures", rewrite: "Writing helper" };
 const SOURCE_TEXT: Record<StyleSource, string> = { chapter: "your choice for this chapter", book: "your choice for this book", default: "your default look", "package-chapter": "the package's look for this chapter", package: "the package's look", picked: "" };
@@ -441,7 +442,7 @@ async function loadStyle(b: Book) {
     }
   } catch { /* no model set up, or it failed: the keyword pick stands */ }
 }
-/** Two looks are strong and easily misused, so the model's pick needs the book to earn it: pixel (crude, retro) only for games and computing, noir (harsh engraved grain) only for mystery, crime, horror and the gothic. Otherwise the keyword pick stands (cinematic when nothing stands out). */
+/** Two looks are strong and easily misused, so the model's pick needs the book to earn it: pixel (crude, retro) only for games and computing, noir (harsh engraved grain) only for mystery, crime, horror and the gothic. Otherwise the keyword pick stands (the house look when nothing stands out). */
 function safeStyle(id: StyleId, b: Book): StyleId {
   const text = `${b.title} ${sampleOf(b, 5000)}`;
   const earned = id === "pixel" ? /video game|arcade|pixel art|computer program|software|console|retro game|programming/i.test(text)
@@ -449,7 +450,7 @@ function safeStyle(id: StyleId, b: Book): StyleId {
     : true;
   if (earned) return id;
   const h = heuristicStyle(b).id;
-  return h === "pixel" || h === "noir" ? "cinematic" : h;
+  return h === "pixel" || h === "noir" ? DEFAULT_STYLE : h;
 }
 function chooseStyle(v: string) {
   const id = isStyle(v) ? v : null;

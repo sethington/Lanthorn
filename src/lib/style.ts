@@ -4,6 +4,7 @@ import { ref } from "vue";
 import type { Book } from "./book";
 
 export const STYLES = [
+  { id: "lantern", label: "Lantern", blurb: "a magic-lantern show: silhouettes against glowing light; tales, legends, poetry, classics" },
   { id: "cinematic", label: "Cinematic", blurb: "filmic realism: epics, adventure, drama, war, the sea" },
   { id: "storybook", label: "Storybook", blurb: "soft painted illustration: fairy tales, children's books, pastoral" },
   { id: "cartoon", label: "Cartoon", blurb: "bold ink lines and flat colour: comedy, nonsense, lively adventure" },
@@ -12,12 +13,13 @@ export const STYLES = [
   { id: "pixel", label: "Pixel", blurb: "world-fixed pixel art: only for video games, computing and deliberately retro material" },
 ] as const;
 export type StyleId = (typeof STYLES)[number]["id"];
-export const DEFAULT_STYLE: StyleId = "cinematic";
+export const DEFAULT_STYLE: StyleId = "lantern";
 export const isStyle = (x: unknown): x is StyleId => STYLES.some((s) => s.id === x);
 export const styleLabel = (id: string) => STYLES.find((s) => s.id === id)?.label ?? id;
 
 /** Words that point at a look, counted per thousand words of the sample. */
 const WORDS: Record<StyleId, string[]> = {
+  lantern: [], // the house look: what a book gets when nothing else stands out
   noir: ["murder", "detective", "ghost", "grave", "blood", "corpse", "horror", "crime", "inspector", "dread", "sinister", "haunted", "shadow", "dagger", "secret", "gloom", "coffin", "dead", "terror", "fog"],
   storybook: ["once upon", "fairy", "princess", "little", "garden", "rabbit", "mother", "cottage", "meadow", "kitten", "wee", "dear", "story", "pretty", "merry", "grandmother", "village", "forest"],
   cartoon: ["laughed", "silly", "funny", "nonsense", "ridiculous", "absurd", "grinned", "giggled", "mischief", "prank", "joke", "comical", "tumbled", "hurrah", "bounced"],
@@ -35,7 +37,7 @@ export function sampleOf(b: Book, max = 3200): string {
   return `${all.slice(0, part)}\n…\n${all.slice(mid, mid + Math.floor(max * 0.3))}\n…\n${all.slice(all.length - Math.floor(max * 0.2))}`;
 }
 
-/** No model needed: the look whose words turn up most (default cinematic when nothing stands out). */
+/** No model needed: the look whose words turn up most (the house look when nothing stands out). */
 export function heuristicStyle(b: Book): { id: StyleId; reason: string } {
   const text = ` ${b.title} ${sampleOf(b, 6000)} `.toLowerCase();
   const n = Math.max(1, text.split(/\s+/).length) / 1000;
@@ -52,9 +54,9 @@ export function heuristicStyle(b: Book): { id: StyleId; reason: string } {
 }
 
 export const STYLE_SYSTEM = `Role: art director for a book reader. Input: a book's title, author and text excerpts. Choose the one visual style that best suits the book's genre, tone and era. Output one JSON object, no prose, no code fence:
-{"style":"cinematic|storybook|cartoon|dream|noir|pixel","reason":"<=12 words"}
+{"style":"lantern|cinematic|storybook|cartoon|dream|noir|pixel","reason":"<=12 words"}
 Styles: ${STYLES.map((s) => `${s.id} = ${s.blurb}`).join("; ")}.
-Never choose pixel (a deliberately crude retro look) unless the book is about video games or computers. Sacred texts, histories, epics and serious literature are cinematic (or dream for visionary material); children's books and gentle animal tales are storybook; comic nonsense is cartoon. Prefer cinematic only when nothing more characteristic fits.`;
+Lantern is the house look. Never choose pixel (a deliberately crude retro look) unless the book is about video games or computers. Sacred texts, legends, poetry and most literature are lantern; histories, battles and bright outdoor adventure are cinematic; visionary material is dream; children's books and gentle animal tales are storybook; comic nonsense is cartoon. Choose lantern when nothing more characteristic fits.`;
 
 export function styleUser(b: Book): string {
   return `title: ${b.title}\nauthor: ${b.author || "unknown"}\nexcerpts:\n${sampleOf(b)}`;
@@ -76,6 +78,19 @@ export function getOverride(bookId: string): StyleId | null {
 export function setOverride(bookId: string, id: StyleId | null) {
   try { if (id) localStorage.setItem(overrideKey(bookId), id); else localStorage.removeItem(overrideKey(bookId)); } catch { /* optional */ }
 }
+
+/** The automatic choice also looks at the moment itself. Lantern is at its best by night, at dusk and indoors; broad daylight
+ *  out of doors is drawn filmic, and a filmic book's night and indoor scenes go by lantern. A look someone chose is never changed. */
+export function sceneStyle(picked: StyleId, s: { interior?: boolean; time?: { start?: string; end?: string } }): StyleId {
+  const t = [s.time?.start ?? "", s.time?.end ?? ""];
+  const dark = t.some((x) => x === "night" || x === "dusk");
+  const daylight = t.every((x) => x === "noon" || x === "afternoon");
+  if (picked === "lantern" && !s.interior && daylight) return "cinematic";
+  if (picked === "cinematic" && (dark || s.interior)) return "lantern";
+  return picked;
+}
+/** What the picture judge needs to know about a look, so it does not "fix" what is intended. */
+export const lookNote = (id?: string) => (id === "lantern" ? " The look is Lantern: people and things are meant to be dark silhouettes against glowing light, without faces or surface detail. That is not too_dark and not a reason to redo an outfit; judge whether the shapes read." : "");
 
 // ---- the reader's choices, most specific first: chapter, book, default. (Then the package's, then the picked.)
 const chapterKey = (bookId: string, chapterId: string) => `lanthorn:style:${bookId}:${chapterId}`;

@@ -327,6 +327,31 @@ function ModelBeast({ fig, ax, az, yawA, walking, f, ges }: { fig: any; ax: numb
     </Entity>
   );
 }
+type Q4 = [number, number, number, number];
+const qMul = (a: Q4, b: Q4): Q4 => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+/** how much of the idle clip each joint takes (the legs and hips take none: a sitter's stay seated, feet stay planted) */
+const ALIVE = (j: string) => (/^(LowerBack|Spine1?|Neck1?|Head)$/.test(j) ? 1 : /Shoulder$/.test(j) ? 0.5 : /Arm$/.test(j) ? 0.12 : /Hand|Finger|Thumb/.test(j) ? 0.15 : 0);
+/** a held pose given the clip's own changes since its first frame; the clip is run there and back, so it never jumps */
+function alive(P: any, clip: any, t: number, w: number): any {
+  const joints: string[] = (clipsMan as any).joints;
+  const len = (clip.frames - 1) / clip.fps;
+  const x = t % (2 * len);
+  const now = clipPose(clip, x < len ? x : 2 * len - x) as any, first = clipPose(clip, 0) as any;
+  return {
+    ...P,
+    turns: (P.turns as Q4[]).map((q, i) => {
+      const g = ALIVE(joints[i] ?? "") * w;
+      if (!g) return q;
+      const a = first.turns[i] as Q4;
+      let d = qMul([-a[0], -a[1], -a[2], a[3]], now.turns[i] as Q4);
+      if (d[3] < 0) d = [-d[0], -d[1], -d[2], -d[3]];
+      const s: Q4 = [d[0] * g, d[1] * g, d[2] * g, 1 + (d[3] - 1) * g];
+      const l = Math.hypot(...s) || 1;
+      return qMul(q, [s[0] / l, s[1] / l, s[2] / l, s[3] / l]);
+    }),
+  };
+}
+
 function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; leverA?: number }) {
   const eloi = fig.kind === "eloi";
   const woman = fig.kind === "woman";
@@ -392,6 +417,8 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
   const gnd = !fig.onMachine && !nearSeat;
   // reaching for the lever: the right arm follows its angle, the left rests on the other lever
   const reach = seated ? 0.3 * leverA : 0;
+  // something to rest the hands on, within reach in front of a sitter
+  const atTable = (R.assets as any[]).some((a) => /desk|table|counter|workbench/.test(a.label ?? "") && Math.hypot(a.pos[0] - ax - 0.55 * Math.sin(yawA), a.pos[2] - az - 0.55 * Math.cos(yawA)) < 0.65);
   const poseA = (name: string) => {
     const w = name === "walking";
     const sd = name === "seated";
@@ -402,11 +429,11 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
       hipR: w ? 0.55 * sw : g ? -1.5 : sd ? -1.42 : cr ? -1.25 : -0.03,
       kneeL: w ? 0.12 + 0.65 * Math.max(0, Math.cos(ph)) : g ? 0.15 : sd ? 1.35 : cr ? 2.2 : 0.06,
       kneeR: w ? 0.12 + 0.65 * Math.max(0, -Math.cos(ph)) : g ? 0.25 : sd ? 1.35 : cr ? 2.2 : 0.08,
-      shL: w ? 0.42 * sw : g ? 0.5 : sd ? -0.9 : cr ? -0.5 : -0.05 + Math.sin(f * 0.04) * 0.012,
-      shR: w ? -0.42 * sw : g ? 0.4 : sd ? -0.9 - reach : cr ? -0.5 : -0.07 - Math.sin(f * 0.04) * 0.012,
-      elL: w ? -0.3 : g ? -0.25 : sd ? -0.85 : -0.22,
-      elR: w ? -0.3 : g ? -0.25 : sd ? -0.85 + reach * 0.8 : -0.25,
-      lean: g ? 0.04 : sd ? -0.12 : cr ? -0.35 : w ? -0.06 : 0,
+      shL: w ? 0.42 * sw : g ? 0.5 : sd ? (atTable ? -0.9 : -0.2) : cr ? -0.5 : -0.05 + Math.sin(f * 0.04) * 0.012,
+      shR: w ? -0.42 * sw : g ? 0.4 : sd ? (atTable || fig.onMachine ? -0.9 : -0.27) - reach : cr ? -0.5 : -0.07 - Math.sin(f * 0.04) * 0.012,
+      elL: w ? -0.3 : g ? -0.25 : sd ? (atTable ? -0.85 : -0.78) : -0.22,
+      elR: w ? -0.3 : g ? -0.25 : sd ? (atTable || fig.onMachine ? -0.85 : -0.66) + reach * 0.8 : -0.25,
+      lean: g ? 0.04 : sd ? (atTable ? -0.12 : -0.05) : cr ? -0.35 : w ? -0.06 : 0,
       twist: w ? 0.09 * sw : 0,
       root: sd ? (g ? 0.1 : nearSeat ? 0.5 : 0.78) - hipY : cr ? -0.42 : 0,
     };
@@ -415,8 +442,11 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
   const PB = poseA(pose);
   const A = { hipL: mix(PA.hipL, PB.hipL, k), hipR: mix(PA.hipR, PB.hipR, k), kneeL: mix(PA.kneeL, PB.kneeL, k), kneeR: mix(PA.kneeR, PB.kneeR, k), shL: mix(PA.shL, PB.shL, k), shR: mix(PA.shR, PB.shR, k), elL: mix(PA.elL, PB.elL, k), elR: mix(PA.elR, PB.elR, k), lean: mix(PA.lean, PB.lean, k), twist: mix(PA.twist, PB.twist, k) };
   // transient gestures on top
-  A.shR += -1.35 * reachR - 0.9 * lever;
-  A.elR += -0.25 * reachR + 0.3 * lever;
+  // working a lever, with no lever there (a person at some task): the hands busy low down, not an arm held out
+  const machineHand = !!fig.onMachine || R.hero.kind === "time_machine";
+  A.shR += -1.35 * reachR - (machineHand ? 0.9 : 0.3) * lever;
+  A.elR += -0.25 * reachR + (machineHand ? 0.3 : -0.35 + Math.sin(f * 0.19) * 0.16) * lever;
+  if (!machineHand && lever > 0.001) { A.shL -= 0.22 * lever; A.elL += (-0.3 + Math.sin(f * 0.13 + 2) * 0.12) * lever; }
   A.lean += -0.1 * lever + 0.04 * reachR;
   let gHead = 0; // what an action does to the head (negative looks up)
   if (ges) {
@@ -452,6 +482,20 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
       case "plead": both(-1.1, -2.0); break;
     }
   }
+  let gazeY = 0;
+  if (!walking && !ges && lever < 0.05 && reachR < 0.05 && !fig.onMachine) {
+    let hs = 11;
+    for (let i = 0; i < String(fig.ref).length; i++) hs = (hs * 31 + String(fig.ref).charCodeAt(i)) >>> 0;
+    const T = 6.5, t = f / R.fps + (hs % 50) / 10, n = Math.floor(t / T), u = (t - n * T) / T;
+    const e = smooth(0.12, 0.34, u) * (1 - smooth(0.62, 0.86, u));
+    switch ((hs + n * 7) % 5) {
+      case 0: gazeY = 0.65 * e; A.twist += 0.1 * e; break; // looks off to one side
+      case 1: gazeY = -0.55 * e; A.lean += -0.05 * e; break; // and the other
+      case 2: A.shR = mix(A.shR, -0.95, e); A.elR = mix(A.elR, -2.15, e); gHead += 0.1 * e; break; // a hand to the chin
+      case 3: A.lean += (seated ? -0.2 : 0.06) * e; gHead += 0.16 * e; break; // bends over a thought
+      default: gHead -= 0.16 * e; A.lean += 0.07 * e; A.shL = mix(A.shL, A.shL - 0.2, e); break; // sits back, looks up
+    }
+  }
   const bob = walking ? Math.abs(Math.cos(ph)) * 0.03 : Math.sin(f * 0.05) * 0.004;
   const sway = walking ? Math.sin(ph) * 0.02 : Math.sin(f * 0.03) * 0.008;
   const rootY = mix(PA.root, PB.root, k) + bob;
@@ -461,7 +505,7 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
   // blinking: every few seconds, a quick close (each figure on its own beat)
   const bt = (f + (fig.x * 37 + 11) * 13) % (96 + ((fig.z * 29) | 0 & 15));
   const bl = bt < 5 ? Math.sin((Math.PI * bt) / 5) : 0;
-  const headYaw = Math.sin(f * 0.02 + 1) * 0.14 + (seated ? 0 : -0.05) + look * 0.8;
+  const headYaw = Math.sin(f * 0.02 + 1) * 0.14 + (seated ? 0 : -0.05) + look * 0.8 + gazeY;
   const headPitch = (seated ? 0.12 + 0.08 * Math.abs(leverA) : 0.03 + Math.sin(f * 0.031) * 0.02) + gHead;
   const tailSwing = 0.12 + (walking ? 0.25 * Math.abs(sw) : 0) + Math.sin(f * 0.05) * 0.02;
 
@@ -533,6 +577,8 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
         P = blend(P, { ...wp, root: [0, root[1], 0] } as any, wk);
       }
     }
+    const idle = CLIPS[bodyName].get("idle");
+    if (idle && wk < 0.999) P = alive(P, idle, f / R.fps + ((fig.x * 7.3 + fig.z * 3.1 + 40) % 11), 1 - wk);
     // a dress or tunic has volume the painted body lacks: a skirt hung from the hips (in the skin's own frame)
     let skirt: any = null;
     {
@@ -543,6 +589,7 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
           {(() => {
             const sk = fig.look?.skirt;
             if (fig.look?.custom && !sk) return null; // dressed in trousers: no skirt
+            if (sk && sk.len < 0.65 && seated) return null; // (coat tails, sat on)
             if (!sk && !woman && !eloi && !fig.look?.robe) return null; // a man in a coat and trousers: the painted jacket is his coat (a cone hung from the hips read as a skirt)
             const bottom = sk ? Math.max(0.02, 1.0 - sk.len) : 0;
             const cy = sk ? (bottom + 1.12) / 2 : fig.look?.robe && !woman ? 0.56 : hp[1] - (woman ? 0.36 : eloi ? 0.2 : 0.2);
@@ -918,15 +965,73 @@ function Rain({ f, heavy }: { f: number; heavy: boolean }) {
   );
 }
 
+const LANTERN_PANE_WGSL = `
+fn shade(in: VertexOutput) -> vec4<f32> {
+  let p = in.world_position.xyz;
+  let h = clamp((p.y - u_span().x) / u_span().y, 0.0, 1.0);
+  var col = mix(u_low().rgb, u_mid().rgb, smoothstep(0.0, 0.55, h));
+  col = mix(col, u_top().rgb, smoothstep(0.55, 1.0, h));
+  let m = u_moon();
+  let c = length(p.xy - m.xy);
+  let bite = length(p.xy - m.xy - vec2<f32>(0.055, 0.03));
+  let lit = m.z * (1.0 - smoothstep(0.108, 0.114, c)) * smoothstep(0.100, 0.106, bite);
+  col = mix(col, vec3<f32>(1.0, 0.86, 0.58), lit);
+  let g = vec2<f32>(p.x, p.y) * 14.0;
+  let n = fract(sin(dot(floor(g), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+  col += vec3<f32>(m.z * step(0.94, n) * (1.0 - smoothstep(0.03, 0.09, length(fract(g) - 0.5))) * smoothstep(0.35, 0.7, h));
+  return vec4<f32>(col, 1.0);
+}`;
+const LANTERN_WALL_WGSL = `
+fn shade(in: VertexOutput) -> vec4<f32> {
+  let p = in.world_position.xyz;
+  let fl = 0.95 + 0.03 * sin(globals.time * 7.3) + 0.02 * sin(globals.time * 12.9);
+  let a = exp(-distance(p, u_lamp().xyz) / 2.1) * fl;
+  let b = exp(-distance(p, u_win().xyz) / 2.2);
+  var col = u_base().rgb + u_warm().rgb * a + u_cool().rgb * b;
+  return vec4<f32>(col, 1.0);
+}`;
+/** the lamps a lantern room is lit by: the lamps and candles among its things, else its first light */
+const lanternLamps = (): V3[] => {
+  const own = (R.assets as any[]).filter((a) => /lamp|candle|lantern/i.test(a.label ?? "")).map((a) => [a.pos[0], a.pos[1] + 0.24, a.pos[2]] as V3);
+  return own.length ? own : (R.lights as any[]).slice(0, 1).map((l) => l.pos as V3);
+};
+/** a surface of a lantern room: its own colour, warmed by the lamp and washed by the window, with no lights needed */
+function LanternWall({ name, size, position, base }: { name: string; size: V3; position: V3; base: string }) {
+  const { w, d, h } = R.room;
+  const q = (R.room.windows ?? [])[0];
+  const lamp = lanternLamps()[0] ?? [0, h * 0.6, -d * 0.3];
+  const elev = R.sun.startElev;
+  return <ShaderMesh name={name} shape={`box(${size[0]}, ${size[1]}, ${size[2]})`} position={position} wgsl={LANTERN_WALL_WGSL} uniforms={{ base, warm: "#f0a04c", cool: elev < -4 ? "#46569c" : "#c87048", lamp: [lamp[0], lamp[1], lamp[2], 0], win: [(q?.x ?? 0) * w, q?.y ?? 1.75, -d / 2, 0] }} />;
+}
+
 function Room({ p = 0 }: { p?: number }) {
   const { w, d, h } = R.room;
-  const wall = { base_color: R.room.wallC ?? "#bda98c", perceptual_roughness: 0.95 };
+  const wall = LANTERN ? { base_color: "#6a3626", unlit: true } : { base_color: R.room.wallC ?? "#bda98c", perceptual_roughness: 0.95 };
   const T = 0.1;
+  if (LANTERN) {
+    return (
+      <>
+        <LanternWall name="floor" size={[w, 0.02, d]} position={[0, -0.01, 0]} base="#3c1a1e" />
+        <LanternWall name="back" size={[w + 4 * T, h, 2 * T]} position={[0, h / 2, -d / 2 - T]} base="#6a2e28" />
+        <LanternWall name="left" size={[2 * T, h, d]} position={[-w / 2 - T, h / 2, 0]} base="#4a2024" />
+        <LanternWall name="right" size={[2 * T, h, d]} position={[w / 2 + T, h / 2, 0]} base="#4a2024" />
+        <LanternWall name="front" size={[w + 4 * T, h, 2 * T]} position={[0, h / 2, d / 2 + T]} base="#4a2024" />
+        <LanternWall name="ceiling" size={[w + 4 * T, 2 * T, d + 4 * T]} position={[0, h + T, 0]} base="#2c1220" />
+        {lanternLamps().map((q, i) => (
+          <Mesh3d key={`lf${i}`} transform={Transform.fromXyz(...q).withScale([1, 1.7, 1])}>
+            <Sphere radius={0.07} />
+            <StandardMaterial base_color="#ffe3a0" unlit emissive={glow("#ffd080", 6)} />
+          </Mesh3d>
+        ))}
+        <RoomDressing p={p} />
+      </>
+    );
+  }
   return (
     <>
       <Mesh3d transform={Transform.fromXyz(0, 0, 0)}>
         <Plane3d normal={[0, 1, 0]} half_size={[w / 2, d / 2]} />
-        <StandardMaterial
+        {LANTERN ? <StandardMaterial base_color="#35181c" unlit /> : <StandardMaterial
           base_color_texture={tex(R.room.floor, "diff.jpg")}
           normal_map_texture={tex(R.room.floor, "nor.jpg")}
           metallic_roughness_texture={tex(R.room.floor, "arm.jpg")}
@@ -934,7 +1039,7 @@ function Room({ p = 0 }: { p?: number }) {
           metallic={1}
           perceptual_roughness={1}
           uv_transform={Affine2.fromScale([w / (R.room.tile ?? 1.6), d / (R.room.tile ?? 1.6)])}
-        />
+        />}
       </Mesh3d>
       {/* walls and ceiling are thin solid boxes, not planes: a zero-thickness plane lets the sun's shadow map leak through in
           square speckles all over everything inside. They sit just outside the room's edge. */}
@@ -956,7 +1061,7 @@ function Room({ p = 0 }: { p?: number }) {
       </Mesh3d>
       <Mesh3d transform={Transform.fromXyz(0, h + T, 0)}>
         <Cuboid half_size={[w / 2 + 2 * T, T, d / 2 + 2 * T]} />
-        <StandardMaterial base_color={R.room.ceilC ?? "#a89a82"} perceptual_roughness={1} />
+        <StandardMaterial {...(LANTERN ? { base_color: "#2a121a", unlit: true } : { base_color: R.room.ceilC ?? "#a89a82", perceptual_roughness: 1 })} />
       </Mesh3d>
       <RoomDressing p={p} />
     </>
@@ -1170,12 +1275,13 @@ function Sea({ elev, sunPos, night, sunColor, weather, lower = 0 }: { elev: numb
   if (W.mood === "red") { deep = night ? "#1a0505" : "#4a0f0d"; skyc = night ? "#2a0d0d" : "#b04632"; }
   // the haze at the horizon should meet the sky there, which is dark under a heavy sky: sit between the water and its reflection
   const mixHex = (a: string, b: string, k: number) => { const x = Srgba.hex(a) as any, y = Srgba.hex(b) as any; return `#${[0, 1, 2].map((i) => Math.round(255 * ((x.toArray?.() ?? [x.red, x.green, x.blue])[i] * (1 - k) + (y.toArray?.() ?? [y.red, y.green, y.blue])[i] * k)).toString(16).padStart(2, "0")).join("")}`; };
+  if (LANTERN) { const L = lanternSky(elev); deep = "#140c22"; skyc = L[2]; }
   const haze = (() => { try { return mixHex(skyc, deep, storm || elev < 10 ? 0.55 : 0.3); } catch { return skyc; } })();
   const sd = Math.hypot(sunPos[0], sunPos[1], sunPos[2]) || 1;
   const sunDir = [sunPos[0] / sd, Math.max(0.12, sunPos[1] / sd), sunPos[2] / sd, 0];
   const calm = W.mood === "storm" || storm ? 2.1 : W.mood === "oily" ? 0.35 : W.mood === "red" ? 0.5 : 1.0;
-  const sharp = W.mood === "oily" ? 60 : 160;
-  const glint = (night ? 0.5 : 3) * (W.mood === "oily" ? 1.6 : 1);
+  const sharp = LANTERN ? 90 : W.mood === "oily" ? 60 : 160;
+  const glint = LANTERN ? 0.9 : (night ? 0.5 : 3) * (W.mood === "oily" ? 1.6 : 1);
   return (
     <ShaderMesh
       name="sea"
@@ -1193,13 +1299,13 @@ function RoomDressing({ p }: { p: number }) {
   const elev = mix(R.sun.startElev, R.sun.endElev, p);
   const night = elev < -4;
   const dusk = elev >= -4 && elev < 8;
-  const paneC = night ? "#16203a" : dusk ? "#f0b98a" : "#cfe2ff";
-  const paneK = night ? 0.35 : dusk ? 1.6 : 3.2;
+  const paneC = LANTERN ? (night ? "#34408a" : dusk ? "#e89a62" : "#f2d6a0") : night ? "#16203a" : dusk ? "#f0b98a" : "#cfe2ff";
+  const paneK = LANTERN ? 1.1 : night ? 0.35 : dusk ? 1.6 : 3.2;
   const lightC = night ? "#7f98d8" : dusk ? "#ffb070" : "#dbe8ff";
   const lightI = night ? 30_000 : dusk ? 140_000 : 220_000;
   const RM = R.room;
   const wood = { base_color: RM.trim ?? "#4a3426", perceptual_roughness: 0.6 };
-  const frame = { base_color: RM.style === "cellar" ? "#2a2723" : "#e8e0cf", perceptual_roughness: 0.7 };
+  const frame = { base_color: LANTERN ? "#150a10" : RM.style === "cellar" ? "#2a2723" : "#e8e0cf", perceptual_roughness: 0.7 };
   const zb = -d / 2;
   const WIN = (RM.windows ?? [-0.24, 0.24].map((x) => ({ x, w: 0.72, h: 0.95, y: 1.75 })));
   const wins: number[] = WIN.map((q) => q.x * w);
@@ -1230,7 +1336,7 @@ function RoomDressing({ p }: { p: number }) {
         </Mesh3d>
       )}
       {torch && (
-        <PointLight transform={Transform.fromXyz(-w * 0.3, 1.8, zb + 0.6)} intensity={90_000} color="#ff9a4a" range={14} />
+        <PointLight transform={Transform.fromXyz(-w * 0.3, 1.8, zb + 0.6)} intensity={LANTERN ? 5_000 : 90_000} color="#ff9a4a" range={14} />
       )}
       {/* fixtures built into the room (the room's design names them): beams, a hearth, a counter, columns, shelves, barrels */}
       {FX.has("beams") && [-0.33, 0, 0.33].map((z, i) => (
@@ -1253,7 +1359,7 @@ function RoomDressing({ p }: { p: number }) {
             <Cuboid half_size={[0.04, 0.22, 0.4]} />
             <StandardMaterial base_color="#ff8a2a" unlit emissive={glow("#ff7a1a", 6)} />
           </Mesh3d>
-          <PointLight transform={Transform.fromXyz(-w / 2 + 1.3, 0.8, -d * 0.1)} intensity={140_000} color="#ff8a3a" range={12} />
+          <PointLight transform={Transform.fromXyz(-w / 2 + 1.3, 0.8, -d * 0.1)} intensity={LANTERN ? 8_000 : 140_000} color="#ff8a3a" range={12} />
         </>
       )}
       {FX.has("barrels") && [[w / 2 - 0.6, -d / 2 + 0.6], [w / 2 - 1.5, -d / 2 + 0.55]].map((q, i) => (
@@ -1301,10 +1407,14 @@ function RoomDressing({ p }: { p: number }) {
             <Cuboid half_size={[WIN[i].w + 0.1, WIN[i].h + 0.1, 0.025]} />
             <StandardMaterial {...frame} />
           </Mesh3d>
-          <Mesh3d transform={Transform.fromXyz(x, WIN[i].y, zb + 0.062)}>
-            <Cuboid half_size={[WIN[i].w - 0.0, WIN[i].h, 0.01]} />
-            <StandardMaterial base_color={paneC} unlit emissive={glow(paneC, paneK)} />
-          </Mesh3d>
+          {LANTERN ? (
+            <ShaderMesh name={`pane${i}`} shape={`box(${WIN[i].w * 2}, ${WIN[i].h * 2}, 0.02)`} position={[x, WIN[i].y, zb + 0.062]} wgsl={LANTERN_PANE_WGSL} uniforms={{ top: lanternSky(elev)[0], mid: lanternSky(elev)[1], low: lanternSky(elev)[2], moon: [x + WIN[i].w * 0.45, WIN[i].y + WIN[i].h * 0.55, night || dusk ? 1 : 0, 0], span: [WIN[i].y - WIN[i].h, WIN[i].h * 2, 0, 0] }} />
+          ) : (
+            <Mesh3d transform={Transform.fromXyz(x, WIN[i].y, zb + 0.062)}>
+              <Cuboid half_size={[WIN[i].w - 0.0, WIN[i].h, 0.01]} />
+              <StandardMaterial base_color={paneC} unlit emissive={glow(paneC, paneK)} />
+            </Mesh3d>
+          )}
           <Mesh3d transform={Transform.fromXyz(x, WIN[i].y, zb + 0.075)}>
             <Cuboid half_size={[0.02, WIN[i].h, 0.012]} />
             <StandardMaterial {...frame} />
@@ -1313,7 +1423,7 @@ function RoomDressing({ p }: { p: number }) {
             <Cuboid half_size={[WIN[i].w, 0.02, 0.012]} />
             <StandardMaterial {...frame} />
           </Mesh3d>
-          <PointLight transform={Transform.fromXyz(x, WIN[i].y + 0.15, zb + 0.5)} intensity={torch ? lightI * 0.25 : lightI} color={lightC} range={12} />
+          <PointLight transform={Transform.fromXyz(x, WIN[i].y + 0.15, zb + 0.5)} intensity={LANTERN ? 900 : torch ? lightI * 0.25 : lightI} color={lightC} range={12} />
         </Entity>
       ))}
       {/* a door on the right wall */}
@@ -1333,7 +1443,7 @@ function RoomDressing({ p }: { p: number }) {
       {RM.rug !== null && (
         <Mesh3d transform={Transform.fromXyz(0, 0.006, 0.2)}>
           <Cuboid half_size={[Math.min(RM.style === "church" ? 1.1 : 2.2, w * 0.3), 0.006, RM.style === "church" ? d * 0.4 : Math.min(1.6, d * 0.28)]} />
-          <StandardMaterial base_color={RM.rug ?? "#6b2f2a"} perceptual_roughness={1} />
+          <StandardMaterial {...(LANTERN ? { base_color: "#42201e", unlit: true } : { base_color: RM.rug ?? "#6b2f2a", perceptual_roughness: 1 })} />
         </Mesh3d>
       )}
       {/* pictures on the left wall */}
@@ -1683,6 +1793,49 @@ function skyColours(): [string, string] {
   return ["#6fa6d8", "#dfe6ee"];
 }
 
+// ---- lantern: the world as a magic-lantern slide. Everything is lit only from behind, so people and things are dark shapes with
+// a rim of light; the sky, walls and water carry the colour. The same live 3D, so acting, cameras, creatures and waves move.
+const LANTERN = STYLE === "lantern";
+const LANTERN_SKY_WGSL = `
+fn shade(in: VertexOutput) -> vec4<f32> {
+  let d = normalize(in.world_position.xyz - view.world_position.xyz);
+  let h = clamp(d.y * 3.2, 0.0, 1.0);
+  var col = mix(u_low().rgb, u_mid().rgb, smoothstep(0.0, 0.38, h));
+  col = mix(col, u_top().rgb, smoothstep(0.38, 1.0, h));
+  let s = normalize(u_sun().xyz);
+  let a = dot(d, s);
+  col = mix(col, u_glow().rgb, clamp(pow(max(a, 0.0), 60.0) * 0.75 + pow(max(a, 0.0), 600.0), 0.0, 1.0));
+  col = mix(col, u_glow().rgb * 1.5, smoothstep(0.99955, 0.99965, a));
+  // stars, thinning toward the light and the horizon, twinkling slowly
+  let g = d * 190.0;
+  let c = floor(g);
+  let n = fract(sin(dot(c, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+  let star = step(0.996, n) * (1.0 - smoothstep(0.12, 0.32, length(fract(g) - 0.5))) * smoothstep(0.25, 0.7, h);
+  col += vec3<f32>(star * u_stars().x * (0.7 + 0.3 * sin(globals.time * 1.7 + n * 900.0)));
+  return vec4<f32>(col, 1.0);
+}`;
+/** the lantern's sky: four far walls and a lid, coloured by the direction looked in */
+function LanternSky({ elev, sun }: { elev: number; sun: V3 }) {
+  const [top, mid, low, glowc] = lanternSky(elev);
+  const stars = /overcast|rain|storm|fog|snow/.test(R.weather) ? 0 : elev < -4 ? 1 : elev < 14 ? 0.6 : 0;
+  const walls: [string, V3][] = [["box(1000, 700, 1)", [0, 300, -480]], ["box(1000, 700, 1)", [0, 300, 480]], ["box(1, 700, 1000)", [-480, 300, 0]], ["box(1, 700, 1000)", [480, 300, 0]], ["box(1000, 1, 1000)", [0, 600, 0]]];
+  return <>{walls.map(([shape, position], i) => <ShaderMesh key={i} name={`sky${i}`} shape={shape} position={position} wgsl={LANTERN_SKY_WGSL} uniforms={{ top, mid, low, glow: glowc, sun: [sun[0], sun[1], sun[2], 0], stars: [stars, 0, 0, 0] }} />)}</>;
+}
+/** where the lantern's light stands: low, behind whatever the camera looks at, a little to the right */
+function lanternSun(cam: number[], look: number[]): V3 {
+  const x = look[0] - cam[0], z = look[2] - cam[2], l = Math.hypot(x, z) || 1;
+  const a = Math.atan2(x / l, z / l) - 0.11;
+  return [Math.sin(a), 0.035, Math.cos(a)];
+}
+/** [top, middle, horizon, glow] of the lantern's sky for a sun height and the weather */
+function lanternSky(elev: number): [string, string, string, string] {
+  if (/overcast|rain|storm|snow/.test(R.weather)) return elev < -4 ? ["#07090f", "#141a28", "#38425a", "#9fb0d0"] : ["#252b3a", "#4a5266", "#a2a6ae", "#ece6da"];
+  if (elev < -4) return ["#05061a", "#101645", "#3a4585", "#bcd0ff"];
+  if (R.weather === "fog") return elev < -4 ? ["#060a1e", "#16235a", "#4c5ea0", "#d4e0ff"] : ["#1e1440", "#6c3a70", "#e8946a", "#ffe0ac"];
+  if (elev < 14) return ["#160d2e", "#4a2550", "#e0915f", "#ffe2a8"];
+  return ["#2c4a7c", "#6f8fb4", "#f0cf9a", "#fff0c8"];
+}
+
 function Scene() {
   const f = useCurrentFrame();
   const live = R.live === true;
@@ -1941,11 +2094,23 @@ function Scene() {
       <Camera3d transform={Transform.fromXyz(...camS).lookingAt(lookS, upS)} projection={{ Perspective: { fov: (fovS * Math.PI) / 180 } }}>
         <DepthOfField focal_distance={Math.hypot(camS[0] - lookS[0], camS[2] - lookS[2])} aperture_f_stops={c.fstop} />
       </Camera3d>
-      <Environment src={media(sky.file)} intensity={R.interior ? 0.35 : R.sky.intensity} rotation={R.sky.rotation} background={!R.interior} />
-      <AmbientLight brightness={(R.interior ? 220 : 30) * (1 + (flashM - 1) * 0.6)} />
-      <DirectionalLight transform={Transform.fromXyz(...sunPos).lookingAt([0, 0, 0])} illuminance={(R.interior ? illum * 0.25 : illum) * flashM} color={sunColor} shadow_maps_enabled />
+      {LANTERN ? null : <Environment src={media(sky.file)} intensity={R.interior ? 0.35 : R.sky.intensity} rotation={R.sky.rotation} background={!R.interior} />}
+      <AmbientLight brightness={(LANTERN ? 6 : R.interior ? 220 : 30) * (1 + (flashM - 1) * 0.6)} />
+      {LANTERN ? (
+        <DirectionalLight transform={Transform.fromXyz(lookS[0] * 2 - camS[0] + 1.2, lookS[1] + 0.5, lookS[2] * 2 - camS[2]).lookingAt(lookS)} illuminance={4200 * flashM} color={lanternSky(elev)[3]} />
+      ) : (
+        <DirectionalLight transform={Transform.fromXyz(...sunPos).lookingAt([0, 0, 0])} illuminance={(R.interior ? illum * 0.25 : illum) * flashM} color={sunColor} shadow_maps_enabled />
+      )}
       {PAINTED ? <Shadows distance={36} firstCascade={36} cascades={1} mapSize={4096} /> : <Shadows distance={40} firstCascade={10} cascades={2} mapSize={2048} bias={0.03} normalBias={2} />}
-      {R.fog.density > 0 && STYLE !== "pixel" ? <Fog color={R.fog.color} density={STYLE === "cinematic" ? R.fog.density : R.fog.density * 0.5} /> : null}
+      {LANTERN ? (
+        <>
+          <Fog color={R.interior ? "#a04a2c" : lanternSky(elev)[1]} density={R.interior ? 0.035 : 0.006} />
+          <Bloom intensity={0.9} threshold={0.9} />
+          <ToneMapping mode="none" />
+          <Grade vignette={0.55} />
+        </>
+      ) : null}
+      {R.fog.density > 0 && STYLE !== "pixel" && !LANTERN ? <Fog color={R.fog.color} density={STYLE === "cinematic" ? R.fog.density : R.fog.density * 0.5} /> : null}
       {STYLE === "cinematic" ? (
         <>
           <Bloom intensity={0.45} threshold={1.5} />
@@ -2001,7 +2166,8 @@ function Scene() {
         </Mesh3d>
       ) : null}
       {R.afloat ? <Raft w={R.afloat.w} d={R.afloat.d} x={R.afloat.x} z={R.afloat.z} /> : null}
-      {R.water ? <Sea elev={elev} sunPos={sunPos} night={night} sunColor={sunColor} weather={R.weather} lower={R.afloat ? 0.38 : 0} /> : null}
+      {LANTERN && !R.interior ? <LanternSky elev={elev} sun={lanternSun(camS, lookS)} /> : null}
+      {R.water ? <Sea elev={elev} sunPos={LANTERN ? lanternSun(camS, lookS) : sunPos} night={night} sunColor={LANTERN ? lanternSky(elev)[3] : sunColor} weather={R.weather} lower={R.afloat ? 0.38 : 0} /> : null}
       {R.room ? <Room p={p} /> : null}
 
       {R.assets.map((a: any, i: number) =>
@@ -2033,7 +2199,7 @@ function Scene() {
       {live && world.fade > 0.002 ? <div style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: "#000", opacity: world.fade }} /> : null}
 
       {R.lights.map((l: any, i: number) => (
-        <PointLight key={i} transform={Transform.fromXyz(...(l.pos as [number, number, number]))} intensity={l.intensity * (0.92 + 0.08 * Math.sin(f * 0.37 + i))} color={l.color} range={14} />
+        <PointLight key={i} transform={Transform.fromXyz(...(l.pos as [number, number, number]))} intensity={l.intensity * (LANTERN ? 0.015 : 1) * (0.92 + 0.08 * Math.sin(f * 0.37 + i))} color={l.color} range={14} />
       ))}
     </AbsoluteFill>
   );

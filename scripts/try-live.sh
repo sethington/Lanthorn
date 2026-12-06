@@ -11,7 +11,7 @@ W=$(mktemp -d)
 cp -R "$SRC/." "$W/"
 cp "${RT:-$HERE/runtime/scene.tsx}" "$W/scene.tsx"
 rm -f "$W/scene.comp.js" "$W/ok"
-# STYLE=storybook|cartoon|dream|noir|pixel|cinematic: render in that look
+# STYLE=lantern|storybook|cartoon|dream|noir|pixel|cinematic: render in that look
 if [ -n "$STYLE" ]; then python3 - "$W/scene.json" "$STYLE" <<'PY'
 import json,sys
 p=sys.argv[1]; d=json.load(open(p)); d['style']=sys.argv[2]; json.dump(d,open(p,'w'))

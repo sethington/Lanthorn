@@ -89,7 +89,7 @@ export type Resolved = {
   lights: { pos: [number, number, number]; color: string; intensity: number }[];
   /** stage cues, resolved: progress span in the world's 0..1, plus whatever each kind needs (sky position, phases, placed models) */
   stage?: StageR[];
-  /** the picture's look (src/lib/style.ts): cinematic, storybook, cartoon, dream, noir, pixel */
+  /** the picture's look (src/lib/style.ts): lantern, cinematic, storybook, cartoon, dream, noir, pixel */
   style?: string;
   /** directed camera: one rig per shot. When absent the single `camera` move is used. */
   shots?: CamShot[];
@@ -1116,7 +1116,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt137";
+export const RUNTIME_VERSION = "rt138";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
