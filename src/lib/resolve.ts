@@ -507,9 +507,9 @@ function layoutFor(style: string, w: number, d: number): Slot[] {
       { ids: ["painted_wooden_shelves"], x: xr - 0.3, z: -0.2, h: 1.6, face: [0, -0.2], label: "shelf" },
     ];
     case "study": return [
-      P("table", 0.6, zb + 0.9, "desk", { len: 1.6, wid: 0.75 }),
-      P("chair", 0.6, zb + 1.7, "chair", { face: [0.6, zb + 0.9] }),
-      { ids: ["vintage_oil_lamp"], x: 1.2, z: zb + 0.9, y: 0.76, h: 0.45, label: "lamp" },
+      P("table", 0.9, zb + 1.6, "desk", { len: 1.6, wid: 0.75, rot: Math.PI / 2 }), // (side on: whoever works at it is seen in profile)
+      P("chair", 0.28, zb + 1.6, "chair", { face: [0.9, zb + 1.6] }),
+      { ids: ["vintage_oil_lamp"], x: 0.9, z: zb + 1.05, y: 0.76, h: 0.45, label: "lamp" },
       { ids: ["wooden_bookshelf_worn"], x: xl + 1.0, z: zb + 0.4, h: 2.1, face: [xl + 1.0, 0], label: "bookshelf" },
       { ids: ["wooden_bookshelf_worn"], x: xr - 1.0, z: zb + 0.4, h: 2.1, face: [xr - 1.0, 0], label: "bookshelf" },
       { ids: ["vintage_grandfather_clock_01"], x: xr - 0.55, z: -0.9, h: 2.1, face: [0, -0.9], label: "clock" },
@@ -579,6 +579,28 @@ export function furnishRoom(room: RoomR | null, files: Map<string, string> = new
     out.push({ id: m.id, file: files.get(m.id) ?? mainFile(m.id), pos: [sl.x, dy, sl.z], rotY, scale: sc, label: sl.label });
   }
   return out;
+}
+
+/** Whoever is sat takes a seat the room has, turned the way it faces: a chair at the desk before anything, and one that
+ *  shows them in profile or to the front before one with its back to us. Returns those left without a seat. */
+export function takeSeats<T extends { x: number; z: number; yaw: number }>(sitters: T[], furnishings: any[]): T[] {
+  const tables = furnishings.filter((a) => /^(desk|table)$/.test(a.label));
+  const seats = furnishings.filter((a) => /^(chair|stool|bench|sofa)$/.test(a.label)).map((a) => {
+    const [x, , z] = a.pos;
+    const t = tables.map((q) => ({ q, d: Math.hypot(q.pos[0] - x, q.pos[2] - z) })).sort((m, n) => m.d - n.d)[0];
+    const near = t && t.d < 2.2 ? t.q : null;
+    // a chair or sofa faces the way it was set; a bench faces across to its table, a stool turns to it
+    const yaw = !near || a.label === "chair" || a.label === "sofa" ? a.rotY : a.label === "bench" ? Math.atan2(0, near.pos[2] - z) : Math.atan2(near.pos[0] - x, near.pos[2] - z);
+    const cost = (Math.cos(yaw) < -0.5 ? 3 : 0) + ({ chair: 0, stool: 0.5, bench: 1, sofa: 2 } as Record<string, number>)[a.label] + (near ? (near.label === "desk" ? -0.5 : 0) : 1);
+    return { x, z, yaw, cost };
+  });
+  return sitters.filter((g) => {
+    const best = seats.slice().sort((m, n) => m.cost - n.cost || Math.abs(m.x - g.x) - Math.abs(n.x - g.x))[0];
+    if (!best) return true;
+    seats.splice(seats.indexOf(best), 1);
+    g.x = best.x; g.z = best.z; g.yaw = best.yaw;
+    return false;
+  });
 }
 
 export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number; size?: [number, number]; pkg?: PackageAsset[]; shots?: { shot: Shot; p0: number; p1: number }[]; stage?: { cue: Cue; p0: number; p1: number }[]; acting?: { act: Act; p0: number; p1: number }[]; style?: string; place?: "interior" | "exterior"; roomStyle?: string; roomSpec?: RoomR; seconds?: number; extra?: { kind: "prop" | "set"; what: string }[]; procs?: Record<string, import("./props").Part[]>; rigs?: Record<string, Rig>; outfits?: Record<string, Outfit>; /** the judge found things placed badly: lay the scene out again differently (0 = as first made) */ seed?: number } = {}): Resolved {
@@ -691,6 +713,11 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     }
   }
 
+  // ---- the room is furnished before anyone moves, so the seated are where their walks and glances start from
+  const room: RoomR | null = kind === "interior" ? (opts.roomSpec ? { ...opts.roomSpec, wall: opts.roomSpec.floor } : roomFor(`${locText} ${scene.mood ?? ""}`, opts.roomStyle)) : null;
+  const furnishings = kind === "interior" ? furnishRoom(room, pkg.files) : [];
+  const unseated = takeSeats(figures.filter((g) => g.pose === "seated" && !g.onMachine), furnishings);
+
   // ---- acting: each character's moves, with where they walk to resolved to metres
   for (const fg of figures) {
     const mine = (opts.acting ?? []).filter((a) => a.act.who === fg.ref && ACTS_KNOWN.includes(a.act.do)).map((a) => {
@@ -725,7 +752,6 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     }).sort((a, b) => a.p0 - b.p0);
   }
 
-  const room: RoomR | null = kind === "interior" ? (opts.roomSpec ? { ...opts.roomSpec, wall: opts.roomSpec.floor } : roomFor(`${locText} ${scene.mood ?? ""}`, opts.roomStyle)) : null;
   const place = (m: Model, x: number, z: number, targetH?: number, label = m.name) => {
     const s = targetH ? targetH / height(m) : 1;
     assets.push({ id: m.id, file: pkg.files.get(m.id) ?? mainFile(m.id), pos: [x, 0, z], rotY: r() * Math.PI * 2, scale: s, label });
@@ -748,9 +774,9 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     if (stump && woody && r() > 0.4) place(stump, -2.4 + r(), 1.4 + r(), 0.6, "stump");
   } else {
     // furnished for the kind of room it is
-    assets.push(...furnishRoom(room, pkg.files));
-    // whoever is sat has something to sit on, right under them (without it the hips float at seat height)
-    for (const fg of figures) if (fg.pose === "seated" && !fg.onMachine) assets.push({ id: "proc:fx-stool", file: "", pos: [fg.x, 0, fg.z], rotY: 0, scale: 1, label: "stool", parts: furniture("stool", 0, 0, 0.46) });
+    assets.push(...furnishings);
+    // the room ran out of seats: a stool right under them (without it the hips float at seat height)
+    for (const fg of unseated) assets.push({ id: "proc:fx-stool", file: "", pos: [fg.x, 0, fg.z], rotY: 0, scale: 1, label: "stool", parts: furniture("stool", 0, 0, 0.46) });
   }
   // anything named that we couldn't place (and isn't part of the hero) is reported, not invented
   const heroish = /\b(time[- ]machine|machine|levers?|quartz|dials?|saddle|traveller|traveler)\b/;
@@ -1136,7 +1162,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt139";
+export const RUNTIME_VERSION = "rt140";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
