@@ -14,6 +14,7 @@ import { makeRigs, type Rig } from "./lib/rigs";
 import { makeOutfits, type Outfit } from "./lib/outfits";
 import { makeRoom } from "./lib/roomspec";
 import { assetsNeeded, needsDesign, resolveScene, sceneKey, type Resolved } from "./lib/resolve";
+import { weatherTurns } from "./lib/tone";
 import type { Bible, Scene } from "./lib/scene";
 import type { PackageAsset } from "./lib/book";
 import type { Sentence } from "./lib/text";
@@ -53,7 +54,7 @@ let tNow = 0; // eased toward the target so the camera glides when the reader sc
 // The book is one endless text: scenes arrive chapter by chapter as they are analysed, so all of this is rebuilt when they do.
 type Group = { id: number; scenes: number[]; t0: number; t1: number; ch: number };
 const norm = (x: string) => (x ?? "").trim().toLowerCase();
-const sameWorld = (a: Scene, b: Scene) => norm(a.location) === norm(b.location) && !!a.interior === !!b.interior && norm(a.weather) === norm(b.weather);
+const sameWorld = (a: Scene, b: Scene) => norm(a.location) === norm(b.location) && !!a.interior === !!b.interior && (norm(a.weather) === norm(b.weather) || weatherTurns(norm(a.weather), norm(b.weather), !!a.interior, a.writer?.style ?? props.styleFor?.(a)));
 let groups: Group[] = [];
 let groupOfScene = new Map<number, number>();
 let localShot = new Map<string, number>();
@@ -167,7 +168,7 @@ function prepare(gi: number, full = true): Promise<Prep> {
       });
     });
     // the tone of each scene read here, by where its first sentence falls: the mood of the passage turns as the reader does
-    const tones = g.scenes.filter((i) => props.scenes[i].visual).map((i) => ({ p0: ((tl.scenes.find((x) => x.index === i)?.t0 ?? g.t0) - g.t0) / span, tone: props.scenes[i].tone, mood: props.scenes[i].mood, kind: props.scenes[i].kind, turning: props.scenes[i].time.start !== props.scenes[i].time.end }));
+    const tones = g.scenes.filter((i) => props.scenes[i].visual).map((i) => ({ p0: ((tl.scenes.find((x) => x.index === i)?.t0 ?? g.t0) - g.t0) / span, tone: props.scenes[i].tone, mood: props.scenes[i].mood, kind: props.scenes[i].kind, weather: props.scenes[i].weather, turning: props.scenes[i].time.start !== props.scenes[i].time.end }));
     if (tones.length) tones[0].p0 = 0;
     // who first appears in a later scene of this place: they come in when the reader reaches that scene
     const cast = g.scenes.filter((i) => props.scenes[i].visual && props.scenes[i] !== rep).flatMap((i) => props.scenes[i].subjects.map((subject) => ({ subject, p0: ((tl.scenes.find((x) => x.index === i)?.t0 ?? g.t0) - g.t0) / span })));

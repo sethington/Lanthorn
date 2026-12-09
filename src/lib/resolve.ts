@@ -19,7 +19,7 @@ const TEXTURES = (catalog as any).textures as Tagged[];
 
 export type Placed = { id: string; file: string; pos: [number, number, number]; rotY: number; scale: number; label: string; parts?: import("./props").Part[] };
 type SkyRef = { id: string; file: string };
-export type Creature = { /** a sea bird's wingspan in metres: drawn long-winged and gliding */ wings?: number; /** a real low-poly model of it (src/catalog/creatures.json), else it is built from the book's words */ model?: string; species: string; cls: "quad" | "bird" | "snake"; size: number; body: string; belly: string; dark: string; ears: "long" | "round" | "point" | "floppy" | "none"; tail: "puff" | "long" | "bushy" | "short" | "none"; snout: "short" | "long" | "beak" | "flat"; dress?: string; legs: number };
+export type Creature = { /** a sea bird's wingspan in metres: drawn long-winged and gliding */ wings?: number; /** a real low-poly model of it (src/catalog/creatures.json), else it is built from the book's words */ model?: string; species: string; cls: "quad" | "bird" | "snake" | "upright"; size: number; body: string; belly: string; dark: string; ears: "long" | "round" | "point" | "floppy" | "none"; tail: "puff" | "long" | "bushy" | "short" | "none"; snout: "short" | "long" | "beak" | "flat"; dress?: string; legs: number };
 export type Fig = {
   ref: string;
   kind: "man" | "woman" | "eloi" | "generic" | "creature";
@@ -222,7 +222,8 @@ const SPECIES: [RegExp, Omit<Creature, "body" | "belly" | "dark" | "dress">, str
   [/\b(mole|moles)\b/, { species: "mole", cls: "quad", size: 0.3, ears: "none", tail: "short", snout: "long", legs: 4 }, "#3a3430"],
   [/\b(otter|otters|weasel|weasels|stoat|stoats|ferret|ferrets|polecat)\b/, { species: "otter", cls: "quad", size: 0.5, ears: "round", tail: "long", snout: "short", legs: 4 }, "#6a4a30"],
   [/\b(owl|owls)\b/, { species: "owl", cls: "bird", size: 0.35, ears: "none", tail: "short", snout: "beak", legs: 2 }, "#8a7a62"],
-  [/\b(monkey|monkeys|ape|apes|gorilla|baboon)\b/, { species: "monkey", cls: "quad", size: 0.7, ears: "round", tail: "long", snout: "short", legs: 4 }, "#7a5a3a"],
+  [/\b(monkey|monkeys|baboon)\b/, { species: "monkey", cls: "upright", size: 0.7, ears: "round", tail: "long", snout: "short", legs: 2 }, "#7a5a3a"],
+  [/\b(ape|apes|gorillas?|chimpanzees?|orang[- ]?utans?)\b/, { species: "ape", cls: "upright", size: 0.8, ears: "round", tail: "none", snout: "flat", legs: 2 }, "#5a4a3c"],
   [/\b(elephant|elephants)\b/, { species: "elephant", cls: "quad", size: 2.2, ears: "floppy", tail: "short", snout: "long", legs: 4 }, "#8a8a90"],
   [/\b(camel|camels)\b/, { species: "camel", cls: "quad", size: 1.7, ears: "round", tail: "short", snout: "long", legs: 4 }, "#b8955a"],
   [/\b(frog|toad)\b/, { species: "frog", cls: "quad", size: 0.18, ears: "none", tail: "none", snout: "flat", legs: 4 }, "#5a8a3a"],
@@ -269,11 +270,17 @@ export function creatureLook(ref: string, desc: string, rnd: () => number): Crea
 /** Is this phrase an animal or other living thing (so it is drawn as a creature, never built as a prop)? */
 export const isLiving = (what: string): boolean => !!creatureLook(what, "", () => 0.5) || /\b(\w*fish|\w*fishes|crabs?|eels?|dab|plaice|skate|dace|pickerel|pickereel|mackerel|shrimp|insects?|worms?|snails?|beetles?|spiders?|birds?|serpents?|dragons?|beasts?|animals?|creatures?|men|man|women|woman|people|children)\b/i.test(what);
 
-/** A living thing no species word names (a dragon, an angel, a ghost): a plain four-legged build in the colours the words give, until the model has drawn it. */
+/** words for a thing that goes on two legs, in the shape of a person */
+const UPRIGHT = /\b(ape[- ]?like|man[- ]?like|man|woman|men|women|human\w*|upright|two[- ]legs?|two[- ]legged|biped\w*|giants?|giantess|ogres?|trolls?|goblins?|gnomes?|dwarf|dwarves|elf|elves|fairy|fairies|angels?|devils?|demons?|imps?|ghosts?|spect(?:re|er)s?|phantoms?|wraiths?|vampires?|zombies?|mumm(?:y|ies)|witch(?:es)?|wizards?|robots?|androids?|automaton|savages?|brutes?|figures?|martians?|aliens?)\b/;
+/** A living thing no species word names: an upright build when the words give it a person's shape, else a plain four-legged one, in the colours the words give, until the model has drawn it. */
 function genericCreature(t: string): Creature {
   const low = t.toLowerCase().replace(/_/g, " ");
   let body = "#8a7a6a";
   for (const [c, hex] of COLOURS) if (c.test(low)) { body = hex; break; }
+  if (UPRIGHT.test(low)) {
+    const size = /\b(giants?|giantess|ogres?|huge|towering|enormous)\b/.test(low) ? 1.8 : /\b(small|little|tiny|imps?|gnomes?|goblins?|fairy|fairies|dwarf|child\w*)\b/.test(low) ? 0.65 : 0.9;
+    return { species: "creature", cls: "upright", size, ears: "none", tail: "none", snout: "flat", legs: 2, body, belly: mixHexC(body, "#f2eee4", 0.45), dark: mixHexC(body, "#1a1612", 0.5) };
+  }
   return { species: "creature", cls: "quad", size: 0.8, ears: "point", tail: "long", snout: "short", legs: 4, body, belly: mixHexC(body, "#f2eee4", 0.45), dark: mixHexC(body, "#1a1612", 0.5) };
 }
 /** Who this is, from the book's description of them: which body, how old, what they wear. Seeded by name so the same person always looks the same. */
@@ -610,7 +617,7 @@ export function takeSeats<T extends { x: number; z: number; yaw: number }>(sitte
   });
 }
 
-export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number; size?: [number, number]; pkg?: PackageAsset[]; shots?: { shot: Shot; p0: number; p1: number }[]; stage?: { cue: Cue; p0: number; p1: number }[]; acting?: { act: Act; p0: number; p1: number }[]; style?: string; place?: "interior" | "exterior"; roomStyle?: string; roomSpec?: RoomR; seconds?: number; extra?: { kind: "prop" | "set"; what: string }[]; /** who first appears in a later scene read in this place, and where in its progress */ cast?: { subject: Scene["subjects"][number]; p0: number }[]; /** the tone of each scene read in this place, by where it starts */ tones?: { p0: number; tone?: Tone; mood: string; kind?: string; /** the hour changes while this scene is read */ turning?: boolean }[]; procs?: Record<string, import("./props").Part[]>; rigs?: Record<string, Rig>; outfits?: Record<string, Outfit>; /** the judge found things placed badly: lay the scene out again differently (0 = as first made) */ seed?: number } = {}): Resolved {
+export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number; size?: [number, number]; pkg?: PackageAsset[]; shots?: { shot: Shot; p0: number; p1: number }[]; stage?: { cue: Cue; p0: number; p1: number }[]; acting?: { act: Act; p0: number; p1: number }[]; style?: string; place?: "interior" | "exterior"; roomStyle?: string; roomSpec?: RoomR; seconds?: number; extra?: { kind: "prop" | "set"; what: string }[]; /** who first appears in a later scene read in this place, and where in its progress */ cast?: { subject: Scene["subjects"][number]; p0: number }[]; /** the tone of each scene read in this place, by where it starts */ tones?: { p0: number; tone?: Tone; mood: string; kind?: string; weather?: string; /** the hour changes while this scene is read */ turning?: boolean }[]; procs?: Record<string, import("./props").Part[]>; rigs?: Record<string, Rig>; outfits?: Record<string, Outfit>; /** the judge found things placed badly: lay the scene out again differently (0 = as first made) */ seed?: number } = {}): Resolved {
   const pkg = pkgModels(opts.pkg);
   const loc = bible.locations.find((l) => l.id === scene.location);
   const locText = `${scene.location} ${loc?.desc ?? ""}`;
@@ -1166,7 +1173,7 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     exposure: t0 === "night" ? 0.4 : -0.1,
     weather: scene.weather,
     tones: (opts.tones?.length ? opts.tones : [{ p0: 0, tone: scene.tone, mood: scene.mood, kind: scene.kind, turning: t0 !== t1 }]).map((q) =>
-      toneKey(Math.min(1, Math.max(0, q.p0)), q.tone, { mood: q.mood, weather: scene.weather, kind: q.kind, interior: kind === "interior", text: sceneText, timeChanges: cycles > 0 })),
+      toneKey(Math.min(1, Math.max(0, q.p0)), q.tone, { mood: q.mood, weather: ("weather" in q && q.weather) || scene.weather, kind: q.kind, interior: kind === "interior", text: sceneText, timeChanges: cycles > 0 })),
     unresolved,
   };
 }
@@ -1185,7 +1192,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt143";
+export const RUNTIME_VERSION = "rt144";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {

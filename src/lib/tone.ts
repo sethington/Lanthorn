@@ -35,6 +35,8 @@ export type ToneKey = {
   dark: number;
   /** the mood in words: the faces take their expression from it */
   mood: string;
+  /** the passage's weather: the sky, stars, rain and sea turn with it */
+  wx: string;
 };
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -75,6 +77,13 @@ export function parseTone(raw: any): Tone | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Can a place already on screen turn to this weather as it is read, or must it be made again?
+ *  Indoors and by lantern the sky is drawn live, so any weather can turn; a filmic sky is a photograph, so it only keeps to its own kind. */
+export function weatherTurns(from: string, to: string, interior: boolean, style?: string): boolean {
+  const kind = (w: string) => (/overcast|rain|storm|fog/.test(w) ? "grey" : /snow/.test(w) ? "snow" : "clear");
+  return interior || style === "lantern" || kind(from) === kind(to);
+}
+
 type Words = { mood?: string; weather?: string; kind?: string; interior?: boolean; text?: string };
 /** The feelings a tone is read from when the model gave none (an older analysis): each is a push on colour, air and pace. They double as the worked examples in the prompt. */
 const FEEL: [RegExp, Partial<ToneKey["grade"]> & { energy?: number; dark?: number }][] = [
@@ -91,7 +100,7 @@ const FEEL: [RegExp, Partial<ToneKey["grade"]> & { energy?: number; dark?: numbe
 const NEUTRAL: ToneKey["grade"] = { sat: 1, lum: 1, tint: "#808080", k: 0 };
 
 /** A tone from the scene's own words: its mood, its weather, what is in it. */
-export function toneFromWords(w: Words): Omit<ToneKey, "p" | "mood"> {
+export function toneFromWords(w: Words): Omit<ToneKey, "p" | "mood" | "wx"> {
   const m = (w.mood ?? "").toLowerCase(), t = `${m} ${(w.text ?? "").toLowerCase()}`;
   const hits = FEEL.filter(([re]) => re.test(m)).map(([, f]) => f);
   const n = hits.length || 1;
@@ -131,6 +140,7 @@ export function toneKey(p: number, tone: Tone | undefined, w: Words & { timeChan
     energy: tone?.energy ?? base.energy,
     dark: tone?.dark ?? base.dark,
     mood: (w.mood ?? "").slice(0, 40),
+    wx: w.weather ?? "clear",
   };
 }
 

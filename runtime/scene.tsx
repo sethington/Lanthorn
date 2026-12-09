@@ -1046,6 +1046,12 @@ const toneNum = (key: "energy" | "dark" | "amount") => mix(TN.a[key], TN.b[key],
 /** how much of one kind of air there is now, 0..1 */
 const airNow = (kind: string) => (TN.a.air === kind ? TN.a.amount * (1 - TN.k) : 0) + (TN.b.air === kind ? TN.b.amount * TN.k : 0);
 const AIR_KINDS: string[] = [...new Set(TONES.map((t) => t.air as string))].filter((a) => a !== "none");
+/** the weather of a tone, and how hard it rains under it (0 when it does not) */
+const wxOf = (t: any): string => t.wx ?? R.weather;
+const rainOf = (t: any): number => (R.room ? 0 : wxOf(t) === "storm" ? 1 : wxOf(t) === "rain" ? 0.65 : t.air === "rain" ? t.amount : 0);
+const rainNow = () => mix(rainOf(TN.a), rainOf(TN.b), TN.k);
+const HAS_RAIN = TONES.some((t) => rainOf(t) > 0);
+const wxNow = (): string => wxOf(TN.k < 0.5 ? TN.a : TN.b);
 const ENERGY0 = TONES.reduce((s, t) => s + t.energy, 0) / TONES.length;
 /** the colours of a lantern room now: its walls (each surface a shade of them) and the lamplight on them */
 function roomTone(shade = 1): { base: string; warm: string } {
@@ -1097,8 +1103,8 @@ function Air({ kind, f, at: c, tint }: { kind: string; f: number; at: V3; tint: 
   );
 }
 
-function Rain({ f, heavy }: { f: number; heavy: boolean }) {
-  const n = heavy ? 90 : 55;
+function Rain({ f, amount }: { f: number; amount: number }) {
+  const n = 90;
   return (
     <>
       {Array.from({ length: n }, (_, i) => {
@@ -1106,9 +1112,9 @@ function Rain({ f, heavy }: { f: number; heavy: boolean }) {
         const r = 2 + ((i * 0.618) % 1) * 9;
         const y = 9 - ((f * 0.7 + i * 1.7) % 9.5);
         return (
-          <Mesh3d key={i} shadow={false} transform={Transform.fromXyz(Math.cos(a) * r, y, Math.sin(a) * r - 1)}>
-            <Cylinder radius={0.012} half_height={0.35} />
-            <StandardMaterial base_color="#d8e6ff" unlit emissive={glow("#b8d4ff", 1.6)} />
+          <Mesh3d key={i} shadow={false} transform={Transform.fromXyz(Math.cos(a) * r, y, Math.sin(a) * r - 1).withScale(i < n * amount ? [1, 1, 1] : [0.001, 0.001, 0.001])}>
+            <Cylinder radius={LANTERN ? 0.005 : 0.012} half_height={LANTERN ? 0.24 : 0.35} />
+            <StandardMaterial base_color={LANTERN ? "#7d8aa8" : "#d8e6ff"} unlit emissive={glow("#b8d4ff", LANTERN ? 0.35 : 1.6)} />
           </Mesh3d>
         );
       })}
@@ -1984,7 +1990,8 @@ fn shade(in: VertexOutput) -> vec4<f32> {
 /** the lantern's sky: four far walls and a lid, coloured by the direction looked in */
 function LanternSky({ elev, sun }: { elev: number; sun: V3 }) {
   const [top, mid, low, glowc] = lanternSky(elev);
-  const stars = /overcast|rain|storm|fog|snow/.test(R.weather) ? 0 : elev < -4 ? 1 : elev < 14 ? 0.6 : 0;
+  const starsOf = (t: any) => (/overcast|rain|storm|fog|snow/.test(wxOf(t)) ? 0 : elev < -4 ? 1 : elev < 14 ? 0.6 : 0);
+  const stars = mix(starsOf(TN.a), starsOf(TN.b), TN.k);
   const walls: [string, V3][] = [["box(1000, 700, 1)", [0, 300, -480]], ["box(1000, 700, 1)", [0, 300, 480]], ["box(1, 700, 1000)", [-480, 300, 0]], ["box(1, 700, 1000)", [480, 300, 0]], ["box(1000, 1, 1000)", [0, 600, 0]]];
   return <>{walls.map(([shape, position], i) => <ShaderMesh key={i} name={`sky${i}`} shape={shape} position={position} wgsl={LANTERN_SKY_WGSL} uniforms={{ top, mid, low, glow: glowc, sun: [sun[0], sun[1], sun[2], 0], stars: [stars, 0, 0, 0] }} />)}</>;
 }
@@ -1996,16 +2003,15 @@ function lanternSun(cam: number[], look: number[]): V3 {
 }
 /** [top, middle, horizon, glow] of the lantern's sky for a sun height and the weather */
 function lanternSky(elev: number): [string, string, string, string] {
-  const base = lanternSky0(elev);
   // the tone's own sky when it has one, else the hour's; either way under its grade, the upper sky sinking as the dark closes in
-  const one = (t: any): RGB3[] => ((t.sky as string[] | null) ?? base).map((h, i) => graded(h, t.grade, i < 2 ? 1.2 - 0.4 * t.dark : 1));
+  const one = (t: any): RGB3[] => ((t.sky as string[] | null) ?? lanternSky0(elev, wxOf(t))).map((h, i) => graded(h, t.grade, i < 2 ? 1.2 - 0.4 * t.dark : 1));
   const A = one(TN.a), B = TN.b === TN.a ? A : one(TN.b);
   return A.map((c, i) => c2h(mixC(c, B[i], TN.k))) as [string, string, string, string];
 }
-function lanternSky0(elev: number): [string, string, string, string] {
-  if (/overcast|rain|storm|snow/.test(R.weather)) return elev < -4 ? ["#07090f", "#141a28", "#38425a", "#9fb0d0"] : ["#252b3a", "#4a5266", "#a2a6ae", "#ece6da"];
+function lanternSky0(elev: number, wx: string): [string, string, string, string] {
+  if (/overcast|rain|storm|snow/.test(wx)) return elev < -4 ? ["#07090f", "#141a28", "#38425a", "#9fb0d0"] : ["#252b3a", "#4a5266", "#a2a6ae", "#ece6da"];
   if (elev < -4) return ["#05061a", "#101645", "#3a4585", "#bcd0ff"];
-  if (R.weather === "fog") return elev < -4 ? ["#060a1e", "#16235a", "#4c5ea0", "#d4e0ff"] : ["#1e1440", "#6c3a70", "#e8946a", "#ffe0ac"];
+  if (wx === "fog") return elev < -4 ? ["#060a1e", "#16235a", "#4c5ea0", "#d4e0ff"] : ["#1e1440", "#6c3a70", "#e8946a", "#ffe0ac"];
   if (elev < 14) return ["#160d2e", "#4a2550", "#e0915f", "#ffe2a8"];
   return ["#2c4a7c", "#6f8fb4", "#f0cf9a", "#fff0c8"];
 }
@@ -2085,7 +2091,6 @@ function Scene() {
     ? [world.sm.look[0], world.sm.look[1], world.sm.look[2]]
     : [mix(c.lookFrom[0], c.lookTo[0], ct), mix(c.lookFrom[1], c.lookTo[1], ct), mix(c.lookFrom[2], c.lookTo[2], ct)];
   const fovDeg = live ? world.sm.fov : c.fov;
-  const heavyWx = R.weather === "storm" || R.weather === "rain" || AIR_KINDS.includes("rain");
 
   // ---- stage cues acting on the camera and the light (the free camera, when the viewer has taken it, is left alone)
   const cues: any[] = (R.stage ?? []) as any[];
@@ -2353,7 +2358,7 @@ function Scene() {
       ) : null}
       {R.afloat ? <Raft w={R.afloat.w} d={R.afloat.d} x={R.afloat.x} z={R.afloat.z} /> : null}
       {LANTERN && !R.interior ? <LanternSky elev={elev} sun={lanternSun(camS, lookS)} /> : null}
-      {R.water ? <Sea elev={elev} sunPos={LANTERN ? lanternSun(camS, lookS) : sunPos} night={night} sunColor={LANTERN ? lanternSky(elev)[3] : sunColor} weather={R.weather} lower={R.afloat ? 0.38 : 0} /> : null}
+      {R.water ? <Sea elev={elev} sunPos={LANTERN ? lanternSun(camS, lookS) : sunPos} night={night} sunColor={LANTERN ? lanternSky(elev)[3] : sunColor} weather={wxNow()} lower={R.afloat ? 0.38 : 0} /> : null}
       {R.room ? <Room p={p} /> : null}
 
       {R.assets.map((a: any, i: number) =>
@@ -2369,7 +2374,7 @@ function Scene() {
       {(R.figures as any[]).filter((x) => !x.onMachine).map((x, i) => (x.enter ? <Entity key={i} transform={at(0, p < x.enter - 0.003 ? -80 : 0, 0)}><Figure fig={x} f={f} p={p} /></Entity> : <Figure key={i} fig={x} f={f} p={p} />))}
       {crowdFigs(...crowdAnchor(shotIdx, dirShot, takenOver, camS, lookS)).map((x: any, i: number) => <Figure key={`c${i}`} fig={x} f={f} p={p} />)}
       {R.hero.sphinx ? <Sphinx /> : null}
-      {heavyWx ? <Rain f={f} heavy={R.weather === "storm"} /> : null}
+      {HAS_RAIN ? <Rain f={f} amount={rainNow()} /> : null}
       {STYLE !== "noir" && STYLE !== "pixel" ? AIR_KINDS.map((k) => <Air key={k} kind={k} f={f} at={lookS} tint={LANTERN ? lanternSky(elev)[2] : R.fog.color} />) : null}
 
       {cues.map((c, i) => {

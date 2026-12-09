@@ -58,7 +58,7 @@ export function parseRig(text: string): Rig | null {
 }
 
 // ---- the built-in builders (and the examples the model is shown)
-export type Traits = { cls: "quad" | "bird" | "snake"; size: number; body: string; belly: string; dark: string; ears: string; tail: string; snout: string; dress?: string; species?: string };
+export type Traits = { cls: "quad" | "bird" | "snake" | "upright"; size: number; body: string; belly: string; dark: string; ears: string; tail: string; snout: string; dress?: string; species?: string };
 const LEGS: Record<string, number> = { rabbit: 0.26, hedgehog: 0.14, mouse: 0.2, cat: 0.38, squirrel: 0.28, pig: 0.3, sheep: 0.48, bear: 0.45, dog: 0.5, fox: 0.45, wolf: 0.55, goat: 0.5, cow: 0.55, horse: 0.78, deer: 0.78, lion: 0.5, frog: 0.14 };
 export function rigFor(t: Traits): Rig {
   const s = t.size;
@@ -77,6 +77,24 @@ export function rigFor(t: Traits): Rig {
     for (const sd of [-1, 1]) add(`eye${sd}`, "head", "ell", R([0.016, 0.016, 0.016]), "#e8c030", [sd * 0.055, 0.03, 0.07]);
     add("tongue", "head", "ell", R([0.008, 0.004, 0.06]), "#b0303c", [0, -0.01, 0.18]);
     return { parts: P, gait: "walk", height: s * 0.3 };
+  }
+  if (t.cls === "upright") {
+    // two legs, a stooped body, long arms and a round head with large eyes: an ape, a goblin, a ghost, until the model draws its own
+    add("hips", null, "ell", R([0.16, 0.14, 0.13]), t.body, [0, 0.82, 0], { role: "body" });
+    add("chest", "hips", "ell", R([0.21, 0.3, 0.16]), t.body, [0, 0.06, 0.02], { r: [0.42, 0, 0], o: [0, 0.22, 0] });
+    add("belly", "chest", "ell", R([0.15, 0.2, 0.1]), t.belly, [0, 0.16, 0.08]);
+    add("head", "chest", "ell", R([0.15, 0.16, 0.15]), t.body, [0, 0.45, 0.06], { role: "head", r: [-0.3, 0, 0], o: [0, 0.1, 0.03] });
+    add("face", "head", "ell", R([0.1, 0.09, 0.06]), t.belly, [0, 0.09, 0.11]);
+    eye("head", 0.055, 0.13, 0.16, 0.03); eye("head", -0.055, 0.13, 0.16, 0.03);
+    for (const sd of [-1, 1]) {
+      add(`shoulder${sd}`, "chest", "ell", R([0.1, 0.09, 0.09]), t.body, [sd * 0.15, 0.37, 0]);
+      add(`arm${sd}`, "chest", "ell", R([0.062, 0.34, 0.062]), t.body, [sd * 0.19, 0.38, 0], { role: "arm", side: sd, phase: sd > 0 ? 0 : 1, r: [-0.42, 0, sd * 0.1], o: [0, -0.3, 0] });
+      add(`hand${sd}`, `arm${sd}`, "ell", R([0.055, 0.075, 0.045]), t.dark, [0, -0.63, 0]);
+      add(`leg${sd}`, "hips", "ell", R([0.075, 0.4, 0.075]), t.body, [sd * 0.11, 0, 0], { role: "leg", side: sd, phase: sd > 0 ? 1 : 0, o: [0, -0.38, 0] });
+      add(`foot${sd}`, `leg${sd}`, "ell", R([0.075, 0.045, 0.13]), t.dark, [0, -0.77, 0.05]);
+    }
+    if (t.tail === "long") add("tail", "hips", "ell", R([0.03, 0.03, 0.3]), t.dark, [0, 0, -0.1], { role: "tail", r: [-0.7, 0, 0], o: [0, 0, -0.28] });
+    return { parts: P, gait: "walk", height: s * 1.65 };
   }
   if (t.cls === "bird") {
     add("body", null, "ell", R([0.2, 0.22, 0.3]), t.body, [0, 0.55, 0], { role: "body", r: [0.25, 0, 0] });
