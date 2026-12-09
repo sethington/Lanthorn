@@ -212,7 +212,8 @@ function exprOf(mood: string): { tilt: number; lift: number; smile: number; open
   if (/anger|fury|rage|hostile|determin|fierce|grim|resolve|struggle|violent/.test(m)) return { tilt: -0.3, lift: -0.004, smile: -0.5, open: 0.1 };
   return { tilt: 0, lift: 0, smile: 0.1, open: 0 };
 }
-const EXPR = exprOf(R.mood);
+/** the faces now: from the mood of the passage being read (set each frame from the tone, so a face falls as the text darkens) */
+let EXPR = exprOf((R.tones as any[] | undefined)?.[0]?.mood ?? "");
 
 /** Extra people the judge asked for: stand about the real ones, a few paces out, in their own clothes. Same every frame. */
 /** The extra people stand where they were put for this shot, not where the camera happens to be this frame: they must not slide through the room as it moves (or as the viewer drags it). */
@@ -481,6 +482,14 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
   if (!machineHand && lever > 0.001) { A.shL -= 0.22 * lever; A.elL += (-0.3 + Math.sin(f * 0.13 + 2) * 0.12) * lever; }
   A.lean += -0.1 * lever + 0.04 * reachR;
   let gHead = 0; // what an action does to the head (negative looks up)
+  {
+    // the mood in the body (a face is small on screen; a bowed head or a hunched back is not): grief bows the head and rounds the back,
+    // fear hunches and draws the arms in, anger squares up, joy lifts the head
+    const low = Math.max(0, -EXPR.smile), worry = Math.max(0, EXPR.tilt) / 0.3, hard = Math.max(0, -EXPR.tilt) / 0.3, fear = worry * clamp(EXPR.open / 0.35);
+    gHead += 0.26 * low * worry * (1 - fear * 0.6) - 0.07 * Math.max(0, EXPR.smile) + 0.06 * hard;
+    A.lean += -0.09 * low * worry - 0.05 * hard;
+    if (pose === "standing" && !ges) { A.elL += -0.55 * fear; A.elR += -0.55 * fear; A.shL += -0.12 * fear; A.shR += -0.12 * fear; }
+  }
   if (ges) {
     // every figure acts in its own way: which hand, how fast, where in the beat
     let hs = 7;
@@ -818,8 +827,8 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
             <Sphere radius={0.0135} />
             <StandardMaterial base_color="#b0685f" perceptual_roughness={0.4} />
           </Mesh3d>
-          <Mesh3d transform={at(0, 0.0522 - 0.004 * EXPR.open, 0.1)}>
-            <Cuboid half_size={[0.015 * (1 + 0.25 * EXPR.smile), 0.0011 + 0.0045 * EXPR.open, 0.0012]} />
+          <Mesh3d transform={at(0, 0.0522 - 0.004 * EXPR.open, 0.1).withScale([0.015 * (1 + 0.25 * EXPR.smile), 0.0011 + 0.0045 * EXPR.open, 0.0012])}>
+            <Cuboid half_size={[1, 1, 1]} />
             <StandardMaterial base_color="#3d2321" perceptual_roughness={0.6} />
           </Mesh3d>
           {[-1, 1].map((sd) => (
@@ -1006,6 +1015,88 @@ function Sphinx() {
   );
 }
 
+// ---- tone: how the passage being read should feel (R.tones, src/lib/tone.ts). The colours, what drifts in the air and how
+// restless the picture is are set by the place's progress, so they turn with the mood of the text as the reader scrolls.
+type RGB3 = [number, number, number];
+const TONES: any[] = (R.tones as any[] | undefined)?.length ? (R.tones as any[]) : [{ p: 0, sky: null, grade: { sat: 1, lum: 1, tint: "#808080", k: 0 }, wall: "#6a3626", lamp: "#f0a04c", air: "none", amount: 0, energy: 0.25, dark: 0.55 }];
+const h2c = (h: string): RGB3 => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+const c2h = (c: RGB3) => "#" + c.map((v) => Math.round(clamp(v) * 255).toString(16).padStart(2, "0")).join("");
+const lumOf = (c: RGB3) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+const mixC = (a: RGB3, b: RGB3, t: number): RGB3 => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+/** a colour under a tone's grade: less or more colour, darker or lighter, and drawn toward the tint at its own brightness */
+function graded(h: string, g: any, extra = 1): RGB3 {
+  let c = h2c(h);
+  const l = lumOf(c);
+  c = [l + (c[0] - l) * g.sat, l + (c[1] - l) * g.sat, l + (c[2] - l) * g.sat];
+  if (g.k > 0) { const t = h2c(g.tint), tl = lumOf(t) || 1; c = mixC(c, [(t[0] * l) / tl, (t[1] * l) / tl, (t[2] * l) / tl], g.k); }
+  return [c[0] * g.lum * extra, c[1] * g.lum * extra, c[2] * g.lum * extra];
+}
+/** the two tones the reader is between, and how far across: a tone gives way to the next over a few sentences round where it begins */
+function toneAt(p: number): { a: any; b: any; k: number } {
+  let i = 0;
+  while (i + 1 < TONES.length && TONES[i + 1].p <= p) i++;
+  const W = (j: number) => Math.min(0.045, ((TONES[j + 1]?.p ?? 1) - TONES[j].p) * 0.4, j > 0 ? (TONES[j].p - TONES[j - 1].p) * 0.4 : 1);
+  if (i + 1 < TONES.length && p > TONES[i + 1].p - W(i + 1)) return { a: TONES[i], b: TONES[i + 1], k: 0.5 * smooth(TONES[i + 1].p - W(i + 1), TONES[i + 1].p, p) };
+  if (i > 0 && p < TONES[i].p + W(i)) return { a: TONES[i - 1], b: TONES[i], k: 0.5 + 0.5 * smooth(TONES[i].p, TONES[i].p + W(i), p) };
+  return { a: TONES[i], b: TONES[i], k: 0 };
+}
+/** the tone now (set at the top of each frame, read by everything drawn in it) */
+let TN = toneAt(0);
+const toneNum = (key: "energy" | "dark" | "amount") => mix(TN.a[key], TN.b[key], TN.k);
+/** how much of one kind of air there is now, 0..1 */
+const airNow = (kind: string) => (TN.a.air === kind ? TN.a.amount * (1 - TN.k) : 0) + (TN.b.air === kind ? TN.b.amount * TN.k : 0);
+const AIR_KINDS: string[] = [...new Set(TONES.map((t) => t.air as string))].filter((a) => a !== "none");
+const ENERGY0 = TONES.reduce((s, t) => s + t.energy, 0) / TONES.length;
+/** the colours of a lantern room now: its walls (each surface a shade of them) and the lamplight on them */
+function roomTone(shade = 1): { base: string; warm: string } {
+  const one = (t: any) => ({ base: graded(t.wall, t.grade, shade * (1.15 - 0.3 * t.dark)), warm: graded(t.lamp, t.grade) });
+  const A = one(TN.a), B = one(TN.b);
+  return { base: c2h(mixC(A.base, B.base, TN.k)), warm: c2h(mixC(A.warm, B.warm, TN.k)) };
+}
+
+/** What drifts in the air: each kind a fixed flock of small shapes round what the camera looks at, moved by the frame alone. */
+const AIR: Record<string, { n: number; r: number; flat?: boolean; col: string; em: number; fall: number; drift: number; top: number; blend?: number }> = {
+  snow: { n: 120, r: 0.02, col: "#ffffff", em: 2.2, fall: 0.7, drift: 0.35, top: 5 },
+  dust: { n: 70, r: 0.009, col: "#ffe2b0", em: 1.6, fall: 0.03, drift: 0.08, top: 2.6 },
+  embers: { n: 60, r: 0.013, col: "#ff8a3a", em: 7, fall: -0.55, drift: 0.3, top: 3.4 },
+  fireflies: { n: 26, r: 0.02, col: "#e8ff8a", em: 8, fall: 0, drift: 0.22, top: 2.2 },
+  leaves: { n: 44, r: 0.05, flat: true, col: "#2a1408", em: 0, fall: 0.55, drift: 0.8, top: 5 },
+  petals: { n: 50, r: 0.03, flat: true, col: "#ffd0dc", em: 1.2, fall: 0.3, drift: 0.5, top: 4.5 },
+  ash: { n: 90, r: 0.013, col: "#8a8a90", em: 0.5, fall: 0.2, drift: 0.25, top: 5 },
+  // (mist has no shapes of its own: it thickens the haze)
+};
+function Air({ kind, f, at: c, tint }: { kind: string; f: number; at: V3; tint: string }) {
+  const A = AIR[kind];
+  if (!A) return null;
+  const t = (f / (R.fps ?? 30)) * (0.6 + 0.9 * ENERGY0);
+  const amt = airNow(kind);
+  const room = R.room as any;
+  const R0 = room ? Math.min(room.w, room.d) / 2 - 0.3 : kind === "mist" ? 11 : 7;
+  const top = room ? Math.min(A.top, room.h - 0.3) : A.top;
+  const col = kind === "mist" ? tint : A.col;
+  return (
+    <>
+      {Array.from({ length: A.n }, (_, i) => {
+        const h1 = (i * 0.61803) % 1, h2 = (i * 0.75488) % 1, h3 = (i * 0.56984) % 1;
+        const a = h1 * Math.PI * 2 + (kind === "mist" ? t * 0.02 : 0), rr = R0 * Math.sqrt(h2);
+        const y = A.fall === 0 ? top * (0.25 + 0.75 * h3) + Math.sin(t * 0.5 + i) * 0.25 : ((((h3 * top - t * A.fall * (0.7 + 0.6 * h1)) % top) + top) % top);
+        const x = (room ? 0 : c[0]) + Math.cos(a) * rr + Math.sin(t * 0.6 + i * 1.3) * A.drift + (A.flat || kind === "snow" ? t * A.drift * 0.4 % 3 - 1.5 : 0);
+        const z = (room ? 0 : c[2]) + Math.sin(a) * rr + Math.cos(t * 0.47 + i * 2.1) * A.drift;
+        const blink = kind === "fireflies" ? smooth(0.2, 0.9, Math.sin(t * 1.3 + i * 2.4)) : kind === "embers" ? 0.6 + 0.4 * Math.sin(t * 9 + i) : 1;
+        const on = i < A.n * amt ? 1 : 0;
+        const fade = A.fall !== 0 ? smooth(0, 0.25, y) * (1 - smooth(top - 0.5, top, y)) : 1; // (they come and go at the ends, never pop)
+        const sc = A.r * on * (kind === "mist" ? 1 : Math.max(0.001, blink * fade)) * (0.7 + 0.6 * h2);
+        return (
+          <Mesh3d key={i} name={`air-${kind}-${i}`} shadow={false} transform={Transform.fromXyz(x, kind === "mist" ? 0.3 + h3 * top : y, z).withRotation(A.flat ? rot(t * (1 + h1) + i, t * 0.7 + i, 0) : rot()).withScale(A.flat ? [sc, sc * 0.08, sc * 0.7] : kind === "mist" ? [sc, sc * 0.22, sc] : [sc, sc, sc])}>
+            <Sphere radius={1} />
+            {A.blend ? <StandardMaterial base_color={Srgba.hex(col).with_alpha(A.blend * on * Math.min(1, amt * 1.4))} unlit alpha_mode="Blend" /> : <StandardMaterial base_color={col} unlit emissive={glow(col, A.em)} />}
+          </Mesh3d>
+        );
+      })}
+    </>
+  );
+}
+
 function Rain({ f, heavy }: { f: number; heavy: boolean }) {
   const n = heavy ? 90 : 55;
   return (
@@ -1056,12 +1147,13 @@ const lanternLamps = (): V3[] => {
   return own.length ? own : (R.lights as any[]).slice(0, 1).map((l) => l.pos as V3);
 };
 /** a surface of a lantern room: its own colour, warmed by the lamp and washed by the window, with no lights needed */
-function LanternWall({ name, size, position, base }: { name: string; size: V3; position: V3; base: string }) {
+function LanternWall({ name, size, position, shade }: { name: string; size: V3; position: V3; shade: number }) {
+  const { base, warm } = roomTone(shade);
   const { w, d, h } = R.room;
   const q = (R.room.windows ?? [])[0];
   const lamp = lanternLamps()[0] ?? [0, h * 0.6, -d * 0.3];
   const elev = R.sun.startElev;
-  return <ShaderMesh name={name} shape={`box(${size[0]}, ${size[1]}, ${size[2]})`} position={position} wgsl={LANTERN_WALL_WGSL} uniforms={{ base, warm: "#f0a04c", cool: elev < -4 ? "#46569c" : "#c87048", lamp: [lamp[0], lamp[1], lamp[2], 0], win: [(q?.x ?? 0) * w, q?.y ?? 1.75, -d / 2, 0] }} />;
+  return <ShaderMesh name={name} shape={`box(${size[0]}, ${size[1]}, ${size[2]})`} position={position} wgsl={LANTERN_WALL_WGSL} uniforms={{ base, warm, cool: elev < -4 ? "#46569c" : "#c87048", lamp: [lamp[0], lamp[1], lamp[2], 0], win: [(q?.x ?? 0) * w, q?.y ?? 1.75, -d / 2, 0] }} />;
 }
 
 function Room({ p = 0 }: { p?: number }) {
@@ -1071,12 +1163,12 @@ function Room({ p = 0 }: { p?: number }) {
   if (LANTERN) {
     return (
       <>
-        <LanternWall name="floor" size={[w, 0.02, d]} position={[0, -0.01, 0]} base="#3c1a1e" />
-        <LanternWall name="back" size={[w + 4 * T, h, 2 * T]} position={[0, h / 2, -d / 2 - T]} base="#6a2e28" />
-        <LanternWall name="left" size={[2 * T, h, d]} position={[-w / 2 - T, h / 2, 0]} base="#4a2024" />
-        <LanternWall name="right" size={[2 * T, h, d]} position={[w / 2 + T, h / 2, 0]} base="#4a2024" />
-        <LanternWall name="front" size={[w + 4 * T, h, 2 * T]} position={[0, h / 2, d / 2 + T]} base="#4a2024" />
-        <LanternWall name="ceiling" size={[w + 4 * T, 2 * T, d + 4 * T]} position={[0, h + T, 0]} base="#2c1220" />
+        <LanternWall name="floor" size={[w, 0.02, d]} position={[0, -0.01, 0]} shade={0.55} />
+        <LanternWall name="back" size={[w + 4 * T, h, 2 * T]} position={[0, h / 2, -d / 2 - T]} shade={1.0} />
+        <LanternWall name="left" size={[2 * T, h, d]} position={[-w / 2 - T, h / 2, 0]} shade={0.7} />
+        <LanternWall name="right" size={[2 * T, h, d]} position={[w / 2 + T, h / 2, 0]} shade={0.7} />
+        <LanternWall name="front" size={[w + 4 * T, h, 2 * T]} position={[0, h / 2, d / 2 + T]} shade={0.7} />
+        <LanternWall name="ceiling" size={[w + 4 * T, 2 * T, d + 4 * T]} position={[0, h + T, 0]} shade={0.42} />
         {lanternLamps().map((q, i) => (
           <Mesh3d key={`lf${i}`} transform={Transform.fromXyz(...q).withScale([1, 1.7, 1])}>
             <Sphere radius={0.07} />
@@ -1503,7 +1595,7 @@ function RoomDressing({ p }: { p: number }) {
       {RM.rug !== null && (
         <Mesh3d transform={Transform.fromXyz(0, 0.006, 0.2)}>
           <Cuboid half_size={[Math.min(RM.style === "church" ? 1.1 : 2.2, w * 0.3), 0.006, RM.style === "church" ? d * 0.4 : Math.min(1.6, d * 0.28)]} />
-          <StandardMaterial {...(LANTERN ? { base_color: "#42201e", unlit: true } : { base_color: RM.rug ?? "#6b2f2a", perceptual_roughness: 1 })} />
+          <StandardMaterial {...(LANTERN ? { base_color: roomTone(0.62).base, unlit: true } : { base_color: RM.rug ?? "#6b2f2a", perceptual_roughness: 1 })} />
         </Mesh3d>
       )}
       {/* pictures on the left wall */}
@@ -1844,7 +1936,21 @@ function Streaks({ c, p, cam, look, f }: { c: any; p: number; cam: V3; look: V3;
 const STYLE: string = (R.style as string) ?? "cinematic";
 const PAINTED = ["storybook", "cartoon", "dream", "pixel"].includes(STYLE);
 /** the flat sky the painted looks fill behind everything: from the world's starting hour and weather */
+/** how bright the passage is lit now, beside an ordinary one (the lights follow it frame by frame, in every look) */
+const toneLight = () => mix(TN.a.grade.lum * (1.3 - 0.7 * TN.a.dark), TN.b.grade.lum * (1.3 - 0.7 * TN.b.dark), TN.k);
+/** a colour of a painted look (its shadows, its mid tones) under the tone the place opens on: night and dread paint darker and cooler, joy warmer */
+function lookTone(h: string): string {
+  const T0 = TONES[0], k = clamp(1.3 - 0.75 * T0.dark, 0.45, 1.15) * (R.sun.startElev < -4 ? 0.55 : 1);
+  const c = graded(h, T0.grade, k);
+  return c2h(T0.sky ? mixC(c, h2c(T0.sky[R.sun.startElev < -4 ? 1 : 2]).map((v) => v * (R.sun.startElev < -4 ? 1.6 : 1)) as RGB3, 0.4) : c);
+}
+const NIGHT_COOL = R.sun.startElev < -4 && !R.interior ? -0.12 : 0;
 function skyColours(): [string, string] {
+  // the tone of the passage this place opens on: its own sky, or the hour's under its grade
+  const T0 = TONES[0], two = skyColours0();
+  return (T0.sky ? [T0.sky[1], T0.sky[2]] : two).map((h: string) => c2h(graded(h, T0.grade))) as [string, string];
+}
+function skyColours0(): [string, string] {
   if (R.weather === "overcast" || R.weather === "rain" || R.weather === "storm" || R.weather === "fog" || R.weather === "snow") return ["#8d95a3", "#d4d8de"];
   const e = R.sun.startElev;
   if (e < 0) return ["#0b1030", "#2b3366"];
@@ -1859,12 +1965,13 @@ const LANTERN = STYLE === "lantern";
 const LANTERN_SKY_WGSL = `
 fn shade(in: VertexOutput) -> vec4<f32> {
   let d = normalize(in.world_position.xyz - view.world_position.xyz);
-  let h = clamp(d.y * 3.2, 0.0, 1.0);
-  var col = mix(u_low().rgb, u_mid().rgb, smoothstep(0.0, 0.38, h));
-  col = mix(col, u_top().rgb, smoothstep(0.38, 1.0, h));
+  let h = clamp(d.y * 2.6, 0.0, 1.0);
+  var col = mix(u_low().rgb, u_mid().rgb, smoothstep(0.04, 0.5, h));
+  col = mix(col, u_top().rgb, smoothstep(0.42, 1.0, h));
   let s = normalize(u_sun().xyz);
   let a = dot(d, s);
-  col = mix(col, u_glow().rgb, clamp(pow(max(a, 0.0), 60.0) * 0.75 + pow(max(a, 0.0), 600.0), 0.0, 1.0));
+  col = mix(col, mix(u_low().rgb, u_glow().rgb, 0.55), clamp(pow(max(a, 0.0), 60.0) * 0.6, 0.0, 1.0));
+  col = mix(col, u_glow().rgb, clamp(pow(max(a, 0.0), 600.0), 0.0, 1.0));
   col = mix(col, u_glow().rgb * 1.5, smoothstep(0.99955, 0.99965, a));
   // stars, thinning toward the light and the horizon, twinkling slowly
   let g = d * 190.0;
@@ -1889,6 +1996,13 @@ function lanternSun(cam: number[], look: number[]): V3 {
 }
 /** [top, middle, horizon, glow] of the lantern's sky for a sun height and the weather */
 function lanternSky(elev: number): [string, string, string, string] {
+  const base = lanternSky0(elev);
+  // the tone's own sky when it has one, else the hour's; either way under its grade, the upper sky sinking as the dark closes in
+  const one = (t: any): RGB3[] => ((t.sky as string[] | null) ?? base).map((h, i) => graded(h, t.grade, i < 2 ? 1.2 - 0.4 * t.dark : 1));
+  const A = one(TN.a), B = TN.b === TN.a ? A : one(TN.b);
+  return A.map((c, i) => c2h(mixC(c, B[i], TN.k))) as [string, string, string, string];
+}
+function lanternSky0(elev: number): [string, string, string, string] {
   if (/overcast|rain|storm|snow/.test(R.weather)) return elev < -4 ? ["#07090f", "#141a28", "#38425a", "#9fb0d0"] : ["#252b3a", "#4a5266", "#a2a6ae", "#ece6da"];
   if (elev < -4) return ["#05061a", "#101645", "#3a4585", "#bcd0ff"];
   if (R.weather === "fog") return elev < -4 ? ["#060a1e", "#16235a", "#4c5ea0", "#d4e0ff"] : ["#1e1440", "#6c3a70", "#e8946a", "#ffe0ac"];
@@ -1902,6 +2016,11 @@ function Scene() {
   const world = useGameState(WORLD0, stepWorld);
   const p = live ? world.t : clamp(f / (N - 1));
   const { elev, rising } = sunAt(p);
+  TN = toneAt(p);
+  {
+    const A = exprOf(TN.a.mood ?? ""), B = exprOf(TN.b.mood ?? "");
+    EXPR = { tilt: mix(A.tilt, B.tilt, TN.k), lift: mix(A.lift, B.lift, TN.k), smile: mix(A.smile, B.smile, TN.k), open: mix(A.open, B.open, TN.k) };
+  }
 
   // directed shots: the host names the shot and how far through it we are; baked frames derive both from p
   const shots = (R.shots ?? []) as any[];
@@ -1931,7 +2050,9 @@ function Scene() {
   const c = dirShot ?? R.camera;
   const ct = smooth(0, 1, dirShot ? shotP : p);
   // a slow handheld drift (a few seconds a swing), never a buzz: at 30 frames a second the old 1.7 rad/frame was an 8 Hz shudder
-  const shake = R.sun.cycles > 0 ? 0.004 + 0.014 * smooth(0.2, 0.8, p) : 0.002;
+  const energy = toneNum("energy");
+  const shake = (R.sun.cycles > 0 ? 0.004 + 0.014 * smooth(0.2, 0.8, p) : 0.002) + 0.03 * energy * energy;
+  const jolt = 0.014 * Math.max(0, energy - 0.45) * 1.8; // a restless passage adds a quicker tremor to the slow sway
   // the orbit's centre slides sideways (along the camera's right) with A/D
   const OC = world.oc as number[];
   const orbit: [number, number, number] = [
@@ -1948,10 +2069,10 @@ function Scene() {
   const cam: [number, number, number] = live && world.control
     ? orbit
     : live
-    ? [world.sm.cam[0] + Math.sin(f * 0.045) * shake, world.sm.cam[1] + Math.cos(f * 0.037) * shake, world.sm.cam[2]]
+    ? [world.sm.cam[0] + Math.sin(f * 0.045) * shake + Math.sin(f * 0.23) * jolt, world.sm.cam[1] + Math.cos(f * 0.037) * shake + Math.cos(f * 0.19) * jolt, world.sm.cam[2]]
     : [
-        mix(c.from[0], c.to[0], ct) + Math.sin(f * 0.045) * shake,
-        mix(c.from[1], c.to[1], ct) + Math.cos(f * 0.037) * shake,
+        mix(c.from[0], c.to[0], ct) + Math.sin(f * 0.045) * shake + Math.sin(f * 0.23) * jolt,
+        mix(c.from[1], c.to[1], ct) + Math.cos(f * 0.037) * shake + Math.cos(f * 0.19) * jolt,
         mix(c.from[2], c.to[2], ct),
       ];
   const look: [number, number, number] = live && world.control
@@ -1964,7 +2085,7 @@ function Scene() {
     ? [world.sm.look[0], world.sm.look[1], world.sm.look[2]]
     : [mix(c.lookFrom[0], c.lookTo[0], ct), mix(c.lookFrom[1], c.lookTo[1], ct), mix(c.lookFrom[2], c.lookTo[2], ct)];
   const fovDeg = live ? world.sm.fov : c.fov;
-  const heavyWx = R.weather === "storm" || R.weather === "rain";
+  const heavyWx = R.weather === "storm" || R.weather === "rain" || AIR_KINDS.includes("rain");
 
   // ---- stage cues acting on the camera and the light (the free camera, when the viewer has taken it, is left alone)
   const cues: any[] = (R.stage ?? []) as any[];
@@ -2155,19 +2276,19 @@ function Scene() {
         <DepthOfField focal_distance={Math.hypot(camS[0] - lookS[0], camS[2] - lookS[2])} aperture_f_stops={c.fstop} />
       </Camera3d>
       {LANTERN ? null : <Environment src={media(sky.file)} intensity={R.interior ? 0.35 : R.sky.intensity} rotation={R.sky.rotation} background={!R.interior} />}
-      <AmbientLight brightness={(LANTERN ? 6 : R.interior ? 220 : 30) * (1 + (flashM - 1) * 0.6)} />
+      <AmbientLight brightness={(LANTERN ? 6 : (R.interior ? 220 : 30) * toneLight()) * (1 + (flashM - 1) * 0.6)} />
       {LANTERN ? (
         <DirectionalLight transform={Transform.fromXyz(lookS[0] * 2 - camS[0] + 1.2, lookS[1] + 0.5, lookS[2] * 2 - camS[2]).lookingAt(lookS)} illuminance={4200 * flashM} color={lanternSky(elev)[3]} />
       ) : (
-        <DirectionalLight transform={Transform.fromXyz(...sunPos).lookingAt([0, 0, 0])} illuminance={(R.interior ? illum * 0.25 : illum) * flashM} color={sunColor} shadow_maps_enabled />
+        <DirectionalLight transform={Transform.fromXyz(...sunPos).lookingAt([0, 0, 0])} illuminance={(R.interior ? illum * 0.25 : illum) * flashM * toneLight()} color={sunColor} shadow_maps_enabled />
       )}
       {PAINTED ? <Shadows distance={36} firstCascade={36} cascades={1} mapSize={4096} /> : <Shadows distance={40} firstCascade={10} cascades={2} mapSize={2048} bias={0.03} normalBias={2} />}
       {LANTERN ? (
         <>
-          <Fog color={R.interior ? "#a04a2c" : lanternSky(elev)[1]} density={R.interior ? 0.035 : 0.006} />
+          <Fog color={R.interior ? c2h(mixC(h2c(roomTone().base), h2c(roomTone().warm), 0.3)) : lanternSky(elev)[1]} density={R.interior ? 0.035 : 0.006 + 0.05 * airNow("mist")} />
           <Bloom intensity={0.9} threshold={0.9} />
           <ToneMapping mode="none" />
-          <Grade vignette={0.55} />
+          <Grade vignette={0.3 + 0.45 * TONES[0].dark} />
         </>
       ) : null}
       {R.fog.density > 0 && STYLE !== "pixel" && !LANTERN ? <Fog color={R.fog.color} density={STYLE === "cinematic" ? R.fog.density : R.fog.density * 0.5} /> : null}
@@ -2175,27 +2296,27 @@ function Scene() {
         <>
           <Bloom intensity={0.45} threshold={1.5} />
           <ToneMapping mode="aces" exposure={R.exposure * (1 + 0.8 * brightS)} />
-          <Grade vignette={0.32} />
+          <Grade vignette={0.2 + 0.3 * TONES[0].dark} />
         </>
       ) : null}
       {STYLE === "storybook" ? (
         <>
-          <Look mode="paint" bands={3} shadow="#a9afc6" mid="#d8b6a8" grain={0.3} rag={2} stroke={0.45} wash={0.55} saturate={1.08} calm="#97a366" foliage={0.6} cloudShadows={0.3} sky={skyColours()} />
-          <Grade temperature={0.05} vignette={0.28} />
+          <Look mode="paint" bands={3} shadow={lookTone("#a9afc6")} mid={lookTone("#d8b6a8")} grain={0.3} rag={2} stroke={0.45} wash={0.55} saturate={1.08} calm="#97a366" foliage={0.6} cloudShadows={0.3} sky={skyColours()} />
+          <Grade temperature={0.05 + NIGHT_COOL} vignette={0.2 + 0.25 * TONES[0].dark} />
         </>
       ) : null}
       {STYLE === "cartoon" ? (
         <>
           <Look mode="cartoon" outline="none" sky={skyColours()} wash={0.7} saturate={1.2} />
           <Outline color="#2b1d14" width={5} depth={0.05} far={42} />
-          <Grade saturation={1.1} />
+          <Grade saturation={1.1} temperature={NIGHT_COOL} />
         </>
       ) : null}
       {STYLE === "dream" ? (
         <>
-          <Look mode="paint" bands={4} shadow="#cbc8e4" mid="#efdbe8" grain={0.5} rag={3.6} stroke={0.7} wash={0.85} saturate={0.95} cloudShadows={0.35} sky={skyColours()} />
+          <Look mode="paint" bands={4} shadow={lookTone("#cbc8e4")} mid={lookTone("#efdbe8")} grain={0.5} rag={3.6} stroke={0.7} wash={0.85} saturate={0.95} cloudShadows={0.35} sky={skyColours()} />
           <Bloom intensity={0.9} threshold={0.85} />
-          <Grade temperature={-0.02} saturation={0.92} vignette={0.2} />
+          <Grade temperature={-0.02 + NIGHT_COOL} vignette={0.15 + 0.25 * TONES[0].dark} />
         </>
       ) : null}
       {STYLE === "noir" ? (
@@ -2206,15 +2327,19 @@ function Scene() {
       ) : null}
       {STYLE === "pixel" ? (
         <>
-          <Look mode="paint" bands={3} shadow="#9aa0b8" mid="#cdb09f" grain={0} rag={0} texel={0.045} texelJitter={0.06} wash={0.9} saturate={1.15} calm="#97a366" sky={skyColours()} />
-          <Grade vignette={0.2} />
+          <Look mode="paint" bands={3} shadow={lookTone("#9aa0b8")} mid={lookTone("#cdb09f")} grain={0} rag={0} texel={0.045} texelJitter={0.06} wash={0.9} saturate={1.15} calm="#97a366" sky={skyColours()} />
+          <Grade vignette={0.2} temperature={NIGHT_COOL} />
         </>
       ) : null}
 
       {R.ground ? (
         <Mesh3d transform={R.water ? Transform.fromXyz(0, 0, (R.water.zEdge + 70) / 2) : undefined}>
           <Plane3d normal={[0, 1, 0]} half_size={[70, R.water ? (70 - R.water.zEdge) / 2 : 70]} />
-          <StandardMaterial
+          {LANTERN ? (
+            // the ground of a lantern slide is a dark shape too, a shade under the horizon's colour so it lifts toward the light with the haze
+            <StandardMaterial base_color={c2h(mixC(h2c(lanternSky(elev)[2]), [0.02, 0.012, 0.03], 0.6))} unlit />
+          ) : (
+            <StandardMaterial
             base_color_texture={tex(R.ground.id, "diff.jpg")}
             normal_map_texture={tex(R.ground.id, "nor.jpg")}
             metallic_roughness_texture={tex(R.ground.id, "arm.jpg")}
@@ -2223,6 +2348,7 @@ function Scene() {
             perceptual_roughness={1}
             uv_transform={Affine2.fromScale([140 / R.ground.tile, (R.water ? 70 - R.water.zEdge : 140) / R.ground.tile])}
           />
+          )}
         </Mesh3d>
       ) : null}
       {R.afloat ? <Raft w={R.afloat.w} d={R.afloat.d} x={R.afloat.x} z={R.afloat.z} /> : null}
@@ -2240,14 +2366,15 @@ function Scene() {
         ),
       )}
       {R.hero.kind === "time_machine" ? <Machine p={p} f={f} /> : null}
-      {(R.figures as any[]).filter((x) => !x.onMachine).map((x, i) => <Figure key={i} fig={x} f={f} p={p} />)}
+      {(R.figures as any[]).filter((x) => !x.onMachine).map((x, i) => (x.enter ? <Entity key={i} transform={at(0, p < x.enter - 0.003 ? -80 : 0, 0)}><Figure fig={x} f={f} p={p} /></Entity> : <Figure key={i} fig={x} f={f} p={p} />))}
       {crowdFigs(...crowdAnchor(shotIdx, dirShot, takenOver, camS, lookS)).map((x: any, i: number) => <Figure key={`c${i}`} fig={x} f={f} p={p} />)}
       {R.hero.sphinx ? <Sphinx /> : null}
       {heavyWx ? <Rain f={f} heavy={R.weather === "storm"} /> : null}
+      {STYLE !== "noir" && STYLE !== "pixel" ? AIR_KINDS.map((k) => <Air key={k} kind={k} f={f} at={lookS} tint={LANTERN ? lanternSky(elev)[2] : R.fog.color} />) : null}
 
       {cues.map((c, i) => {
         if (c.k === "moon") return <Moon key={i} c={c} p={p} cam={camS} />;
-        if (c.k === "sun") return isRedSun(c) ? <RedSun key={i} c={c} p={p} cam={camS} f={f} /> : <SunStreak key={i} c={c} p={p} cam={camS} />;
+        if (c.k === "sun") return isRedSun(c) ? LANTERN ? null : <RedSun key={i} c={c} p={p} cam={camS} f={f} /> : <SunStreak key={i} c={c} p={p} cam={camS} />;
         if (c.k === "creature") return <Creature key={i} c={c} p={p} f={f} />;
         if (c.k === "dim" && (c.how ?? "").includes("eclipse")) return <Eclipse key={i} c={c} p={p} cam={camS} />;
         if (c.k === "grow") return <Grow key={i} c={c} p={p} f={f} />;
@@ -2255,6 +2382,14 @@ function Scene() {
         return null;
       })}
 
+      {PAINTED ? (() => {
+        // a paint look flattens the light, so the hour and the mood are laid over it: a veil of the night's or the tone's own dark, as deep as the passage is dark
+        // (the veil is dark with only a breath of the sky's colour in it: the sky's own colour laid over a picture turns it to mud)
+        const night = R.interior ? 0 : clamp((-elev - 3) / 9), sk = (TN.k < 0.5 ? TN.a : TN.b).sky as string[] | null;
+        const op = clamp((1 - toneLight()) * 0.55 + night * 0.42, 0, 0.66);
+        const dark: V3 = night > 0.3 ? [0.02, 0.03, 0.09] : [0.05, 0.04, 0.06];
+        return op > 0.01 ? <div style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: c2h(sk ? mixC(mixC(h2c(sk[0]), h2c(sk[1]), 0.5), dark, 0.8) : dark), opacity: op }} /> : null;
+      })() : null}
       {dimOv > 0.004 ? <div style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: veil, opacity: dimOv }} /> : null}
       {live && world.fade > 0.002 ? <div style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: "#000", opacity: world.fade }} /> : null}
 

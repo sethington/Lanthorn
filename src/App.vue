@@ -601,7 +601,7 @@ async function analyzeChapter(c: Chap, force = false) {
       for (let attempt = 0; ; attempt++) {
         try {
           // the prompt carries the bible and previous scene, so an unchanged chunk in an unchanged context hits the cache
-          const user = buildUser(b, prevEnd, slice, promptFor(plan, slice[0].id, slice[slice.length - 1].id));
+          const user = buildUser(b, prevEnd, slice, promptFor(plan, slice[0].id, slice[slice.length - 1].id), [book.value?.title, book.value?.author].filter(Boolean).join(", by ").slice(0, 120));
           const ckey = `${c.key}-${PROMPT_VERSION}-${hashStr(user)}`;
           let text = force || attempt > 0 ? null : await cacheRead(ckey);
           if (text) c.cached++;

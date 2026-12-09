@@ -2,6 +2,7 @@
 // Vocabularies are open for now; they close once the asset catalog and compiler exist (docs/spec.md).
 
 import type { Sentence } from "./text";
+import { TONE_RULE, TONE_SCHEMA, parseTone, type Tone } from "./tone";
 
 export type Character = { id: string; desc: string; /** what it is: a person, an animal, or some other living thing (a dragon, an angel, a robot) */ kind?: "person" | "animal" | "creature" | "presence" };
 export type Location = { id: string; desc: string };
@@ -49,6 +50,8 @@ export type Scene = {
   mood: string;
   /** only when the text gives the sky or air a distinctive look (a blood-red dusk, an ash cloud, a golden haze, thick smog) */
   atmosphere?: { sky?: string; fog?: string; fogDensity?: number; light?: string };
+  /** how the passage should feel on screen (lib/tone.ts): colours, what is in the air, pace, darkness */
+  tone?: Tone;
   camera: { framing: string; motion: string };
   beats: { at: number; action: string }[];
   audio: { bed: string; spots: { at: number; sound: string }[] };
@@ -101,9 +104,9 @@ export const ACTS = ["walk_to", "sit", "stand", "reach", "use_lever", "look_at",
 export type Chunk = { scenes: Scene[]; bible: Bible };
 
 /** Bump when SYSTEM or the output contract changes, so cached model replies are not reused. */
-export const PROMPT_VERSION = "p11";
+export const PROMPT_VERSION = "p12";
 /** The previous contract, still readable: analyses made with it keep working (they are directed automatically). */
-export const LEGACY_PROMPT_VERSIONS = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"];
+export const LEGACY_PROMPT_VERSIONS = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"];
 
 export const SYSTEM = `Role: scene director for a book reader. Input: numbered sentences. Output: one JSON object, no prose, no code fence.
 Schema:
@@ -115,6 +118,7 @@ Schema:
 "subjects":[{"ref":"<character id>","pose":"<=3 words","action":"<=4 words","position":"left|center|right|back|front"}],
 "props":["<=3 words each, max 8"],"effects":["<=3 words each, max 4"],"mood":"1-2 words",
 "atmosphere":{"sky":"<=8 words: how the sky and air look","fog":"#rrggbb","fogDensity":0-1,"light":"#rrggbb light colour"},
+${TONE_SCHEMA},
 "camera":{"framing":"wide|medium|close","motion":"static|push|pull|orbit|drift"},
 "beats":[{"at":<sentence id>,"action":"<=6 words, visible change"}],
 "audio":{"bed":"<=5 words ambient","spots":[{"at":<sentence id>,"sound":"<=4 words"}]},
@@ -134,6 +138,8 @@ Rules:
 - kind timelapse: passage describes accelerated time. abstract: sensation/emotion, no concrete objects.
 - kind: person = a human; animal = a real animal (a rabbit, a horse, a wolf); creature = any other living or moving thing (a dragon, an angel, a ghost, a robot, a talking teapot). presence = something with no body to draw (God, a voice, the wind, fate, a spirit that is only felt): it is shown as light and mood, never as an object. Anything else that is not a human gets animal or creature, so it is drawn as itself.
 - atmosphere: ONLY when the text gives the sky or air a distinctive look (a blood-red dusk, ash clouds, green aurora, thick yellow smog, golden haze, a dust storm); say it plainly and choose the colours the text implies. Otherwise omit the whole field.
+${TONE_RULE}
+- book, when given, is the title and author: use what it tells you of the era, the country and the kind of story for dress, places and tone, never for events the sentences do not state.
 - Ids reuse bible entries. Add new characters/locations only when first seen. Describe look, never plot.
 - beats/spots anchor to sentence ids inside the scene. Only what the text states or directly implies.
 - Direct it like a film. shots: first shot at scene.from establishes (wide); new shot every 2-5 sentences or on a change of focus; close on dialogue/emotion; into:fade only across time jumps, dissolve for soft changes, else cut.
@@ -149,9 +155,9 @@ Rules:
   cam: how "look_up" (swing up to the sky/moon/sun: pair it with moon or sun) | "roll" | "spin" | "crane" (rise up and look down) | "punch" (dolly-zoom, shock).
 - Continue from prev_end when given: same lighting/time unless text changes it.`;
 
-export function buildUser(bible: Bible, prevEnd: string | null, sentences: Sentence[], writer = ""): string {
+export function buildUser(bible: Bible, prevEnd: string | null, sentences: Sentence[], writer = "", book = ""): string {
   const lines = sentences.map((s) => `[${s.id}] ${s.text.trim()}`).join("\n");
-  return `bible: ${JSON.stringify(bible)}\nprev_end: ${prevEnd ?? "none"}${writer ? `\nwriter_direction:\n${writer}` : ""}\nsentences:\n${lines}`;
+  return `${book ? `book: ${book}\n` : ""}bible: ${JSON.stringify(bible)}\nprev_end: ${prevEnd ?? "none"}${writer ? `\nwriter_direction:\n${writer}` : ""}\nsentences:\n${lines}`;
 }
 
 export function endState(s: Scene): string {
@@ -354,6 +360,7 @@ export function validateChunk(raw: unknown, first: number, last: number, prior: 
       effects: arr<string>(s.effects).map(String).slice(0, 4),
       mood: str(s.mood),
       atmosphere: normAtmosphere(s.atmosphere),
+      tone: parseTone(s.tone),
       camera: { framing: str(s.camera?.framing, "medium"), motion: str(s.camera?.motion, "static") },
       beats: arr<any>(s.beats).filter((b) => inRange(b?.at)).map((b) => ({ at: Number(b.at), action: str(b.action) })),
       audio: {

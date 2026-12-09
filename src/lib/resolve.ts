@@ -2,6 +2,7 @@
 // Pure and deterministic (seeded by the scene). The LLM selects and directs; this places and sizes in metres.
 // Poly Haven dims are Blender axes in metres: [x, y, depth, height = dims[2]].
 
+import { toneKey, type Tone, type ToneKey } from "./tone";
 import catalog from "../catalog/polyhaven.json" with { type: "json" };
 import beasts from "../catalog/creatures.json" with { type: "json" };
 import type { PackageAsset } from "./book";
@@ -27,6 +28,8 @@ export type Fig = {
   /** how it is built and moves: written by the model for the book, or the built-in guess from its species */
   rig?: Rig;
   pose: "seated" | "standing" | "walking" | "crouch";
+  /** comes into the scene part-way through (0..1 of the place's progress): unseen before, then walks in to their mark */
+  enter?: number;
   x: number;
   z: number;
   yaw: number;
@@ -97,6 +100,8 @@ export type Resolved = {
   beats: { t: number; kind: string }[];
   exposure: number;
   weather: string;
+  /** how it should feel, along the place's 0..1 progress (lib/tone.ts): the colours, the air and the pace follow the reader through the moods of the passage */
+  tones: ToneKey[];
   unresolved: string[];
   /** live world (raea play) rather than baked frames */
   live?: boolean;
@@ -295,7 +300,9 @@ export function personLook(ref: string, desc: string, rnd: () => number): { body
   const he = /\b(he|his|him|man|men|boy|gentleman|mr|father|king|husband|uncle|brother|sir|lord|captain|doctor|professor|inspector|sailor|priest)\b/.test(t);
   const child = /\b(child|children|kid|little (?:boy|girl)|toddler|infant|schoolboy|schoolgirl|eloi|boy|girl)\b/.test(t) && !/\bold\b.*\bman\b/.test(t);
   const old = /\b(old|elderly|aged|ancient|grey-?haired|white-?haired|silver-?haired|bent|frail|stooped|venerable|withered)\b/.test(t);
-  const body: "man" | "woman" | "kid" = child ? "kid" : she && !he ? "woman" : "man";
+  // the description's own first word says who this is (the analysis is asked to begin with it); only without it are the other words weighed
+  const lead = /^\s*(?:an?\s+|the\s+)?(?:\w+\s+){0,2}?(woman|lady|girl|man|gentleman|boy)\b/.exec(desc.toLowerCase())?.[1];
+  const body: "man" | "woman" | "kid" = child ? "kid" : lead === "woman" || lead === "lady" ? "woman" : lead === "man" || lead === "gentleman" ? "man" : she && !he ? "woman" : "man";
   const nearby = (re: RegExp): string | null => {
     const m = re.exec(t);
     if (!m) return null;
@@ -603,7 +610,7 @@ export function takeSeats<T extends { x: number; z: number; yaw: number }>(sitte
   });
 }
 
-export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number; size?: [number, number]; pkg?: PackageAsset[]; shots?: { shot: Shot; p0: number; p1: number }[]; stage?: { cue: Cue; p0: number; p1: number }[]; acting?: { act: Act; p0: number; p1: number }[]; style?: string; place?: "interior" | "exterior"; roomStyle?: string; roomSpec?: RoomR; seconds?: number; extra?: { kind: "prop" | "set"; what: string }[]; procs?: Record<string, import("./props").Part[]>; rigs?: Record<string, Rig>; outfits?: Record<string, Outfit>; /** the judge found things placed badly: lay the scene out again differently (0 = as first made) */ seed?: number } = {}): Resolved {
+export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number; size?: [number, number]; pkg?: PackageAsset[]; shots?: { shot: Shot; p0: number; p1: number }[]; stage?: { cue: Cue; p0: number; p1: number }[]; acting?: { act: Act; p0: number; p1: number }[]; style?: string; place?: "interior" | "exterior"; roomStyle?: string; roomSpec?: RoomR; seconds?: number; extra?: { kind: "prop" | "set"; what: string }[]; /** who first appears in a later scene read in this place, and where in its progress */ cast?: { subject: Scene["subjects"][number]; p0: number }[]; /** the tone of each scene read in this place, by where it starts */ tones?: { p0: number; tone?: Tone; mood: string; kind?: string; /** the hour changes while this scene is read */ turning?: boolean }[]; procs?: Record<string, import("./props").Part[]>; rigs?: Record<string, Rig>; outfits?: Record<string, Outfit>; /** the judge found things placed badly: lay the scene out again differently (0 = as first made) */ seed?: number } = {}): Resolved {
   const pkg = pkgModels(opts.pkg);
   const loc = bible.locations.find((l) => l.id === scene.location);
   const locText = `${scene.location} ${loc?.desc ?? ""}`;
@@ -638,7 +645,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
   const propText = scene.props.join(" ; ").toLowerCase();
   const sceneText = `${propText} ${locText} ${scene.subjects.map((s) => s.ref).join(" ")}`.toLowerCase();
   const hero = {
-    kind: /\b(time[- ]machine|quartz levers?|the machine|saddle)\b/.test(sceneText) || scene.subjects.some((s) => s.ref === "time_traveller") ? ("time_machine" as const) : ("none" as const),
+    // (only where the passage has the machine in it: its things, its place, or what someone does with it. The traveller walking through a wood has left it behind.)
+    kind: /\b(time[- ]machine|quartz levers?|the machine|saddle)\b/.test(`${sceneText} ${scene.subjects.map((s) => `${s.pose} ${s.action}`).join(" ")} ${scene.beats.map((b) => b.action).join(" ")}`.toLowerCase()) ? ("time_machine" as const) : ("none" as const),
     figure: scene.subjects.some((s) => s.ref === "time_traveller"),
     sphinx: /\b(white sphinx|sphinx)\b/.test(sceneText),
   };
@@ -647,7 +655,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
   let presence = false; // an unseen presence in the scene (God, a voice, fate): shown as radiant light
   const figures: Fig[] = [];
   const slotX: Record<string, number> = { left: -1.8, center: 0, right: 1.8, back: 0.6, front: -0.6 };
-  for (const sj of scene.subjects) {
+  const late = (opts.cast ?? []).filter((q, i, a) => !scene.subjects.some((s) => s.ref === q.subject.ref) && a.findIndex((x) => x.subject.ref === q.subject.ref) === i).slice(0, 4);
+  for (const sj of [...scene.subjects, ...late.map((q) => q.subject)]) {
     const t = `${sj.ref} ${sj.pose} ${sj.action}`.toLowerCase();
     if (/sphinx|statue|pedestal/.test(sj.ref)) continue;
     const kind: Fig["kind"] = /eloi/.test(sj.ref) ? "eloi" : /mrs|woman|housekeeper|watchett|lady|girl/.test(sj.ref) ? "woman" : /traveller|traveler|man|narrator|doctor|host/.test(sj.ref) ? "man" : "generic";
@@ -684,9 +693,11 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
       const L = pl.look;
       pl.look = { ...L, coat: of.coat ?? L.coat, vest: of.vest ?? L.vest, trou: of.trousers ?? L.trou, boot: of.boots ?? L.boot, hair: of.hair ?? L.hair, skin: of.skin ?? L.skin, beard: of.beard ?? L.beard, old: of.old ?? L.old, robe: undefined, headcloth: undefined, custom: true, skirt: of.skirt, items: of.items };
     }
+    const kindF: Fig["kind"] = pl.body === "kid" && kind !== "eloi" ? "eloi" : kind === "generic" ? (pl.body === "woman" ? "woman" : "man") : kind;
+    if (kindF !== "man") { pl.look.beard = undefined; pl.look.longBeard = undefined; } // (a beard is a man's, whatever an outfit said)
     figures.push({
       ref: sj.ref,
-      kind: pl.body === "kid" && kind !== "eloi" ? "eloi" : kind === "generic" ? (pl.body === "woman" ? "woman" : "man") : kind,
+      kind: kindF,
       look: pl.look,
       pose,
       x: rider ? 0 : walk ? walk[0] : hero.kind === "time_machine" ? (sx > 0 ? 1.75 : -1.75) : sx,
@@ -712,6 +723,9 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
       });
     }
   }
+
+  // ---- entrances: whoever first appears later in the passage waits out of sight, then walks in to their mark when the reader gets there
+  for (const q of late) for (const fg of figures.filter((g) => g.ref === q.subject.ref)) fg.enter = Math.min(0.94, Math.max(0.02, q.p0));
 
   // ---- the room is furnished before anyone moves, so the seated are where their walks and glances start from
   const room: RoomR | null = kind === "interior" ? (opts.roomSpec ? { ...opts.roomSpec, wall: opts.roomSpec.floor } : roomFor(`${locText} ${scene.mood ?? ""}`, opts.roomStyle)) : null;
@@ -751,6 +765,13 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
       return { p0, p1: Math.max(p1, p0 + 0.02), do: act.do, tx, tz };
     }).sort((a, b) => a.p0 - b.p0);
   }
+  figures.filter((g) => g.enter && !g.walk).forEach((fg, i) => {
+    const mark = { x: fg.x, z: fg.z }, side = fg.x < 0 || (fg.x === 0 && i % 2) ? -1 : 1;
+    const edge = room ? Math.max(0, room.w / 2 - 0.5) : 7.5;
+    fg.x = side * edge; fg.z = room ? Math.min(room.d / 2 - 0.5, mark.z + 1.2) : mark.z - 1.2;
+    if (fg.pose === "seated") fg.pose = "standing";
+    fg.acts = [{ p0: fg.enter!, p1: Math.min(1, fg.enter! + 0.07), do: "walk_to", tx: mark.x, tz: mark.z }, ...(fg.acts ?? []).filter((a) => a.p0 > fg.enter! + 0.07)];
+  });
 
   const place = (m: Model, x: number, z: number, targetH?: number, label = m.name) => {
     const s = targetH ? targetH / height(m) : 1;
@@ -1144,6 +1165,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     style: opts.style && opts.style !== "cinematic" ? opts.style : undefined,
     exposure: t0 === "night" ? 0.4 : -0.1,
     weather: scene.weather,
+    tones: (opts.tones?.length ? opts.tones : [{ p0: 0, tone: scene.tone, mood: scene.mood, kind: scene.kind, turning: t0 !== t1 }]).map((q) =>
+      toneKey(Math.min(1, Math.max(0, q.p0)), q.tone, { mood: q.mood, weather: scene.weather, kind: q.kind, interior: kind === "interior", text: sceneText, timeChanges: cycles > 0 })),
     unresolved,
   };
 }
@@ -1162,7 +1185,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt140";
+export const RUNTIME_VERSION = "rt143";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {

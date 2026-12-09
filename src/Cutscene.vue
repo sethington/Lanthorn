@@ -166,7 +166,12 @@ function prepare(gi: number, full = true): Promise<Prep> {
         return { act, p0: (t0 - g.t0) / span, p1: (t1 - g.t0) / span };
       });
     });
-    const ropts = { pkg: props.pkg, size: SIZE, shots, stage, acting, style: rep.writer?.style ?? props.styleFor?.(rep), place: placeFor(key0), seed: seedFor(key0), roomStyle: styleOf(key0), extra: madeFor(key0), seconds: span };
+    // the tone of each scene read here, by where its first sentence falls: the mood of the passage turns as the reader does
+    const tones = g.scenes.filter((i) => props.scenes[i].visual).map((i) => ({ p0: ((tl.scenes.find((x) => x.index === i)?.t0 ?? g.t0) - g.t0) / span, tone: props.scenes[i].tone, mood: props.scenes[i].mood, kind: props.scenes[i].kind, turning: props.scenes[i].time.start !== props.scenes[i].time.end }));
+    if (tones.length) tones[0].p0 = 0;
+    // who first appears in a later scene of this place: they come in when the reader reaches that scene
+    const cast = g.scenes.filter((i) => props.scenes[i].visual && props.scenes[i] !== rep).flatMap((i) => props.scenes[i].subjects.map((subject) => ({ subject, p0: ((tl.scenes.find((x) => x.index === i)?.t0 ?? g.t0) - g.t0) / span })));
+    const ropts = { pkg: props.pkg, size: SIZE, shots, stage, acting, tones, cast, style: rep.writer?.style ?? props.styleFor?.(rep), place: placeFor(key0), seed: seedFor(key0), roomStyle: styleOf(key0), extra: madeFor(key0), seconds: span };
     p = (async () => {
       const T0 = performance.now();
       let tLlm = 0;
@@ -253,7 +258,7 @@ function pump(gi: number, now: number) {
 let loading = false;
 let wantKey = ""; // the prepare key of the place being made now
 let unlistenProg: UnlistenFn | null = null;
-const stats = { loads: 0, fails: 0, ms: [] as number[], hitchMax: 0, judged: 0, detail: [] as { prep: number; engine: number; resolve: number; llm: number; bundle: number }[] }; // dev: how loading went (read by the soak test)
+const stats = { loads: 0, fails: 0, ms: [] as number[], hitchMax: 0, judged: 0, preopened: [] as number[], detail: [] as { prep: number; engine: number; resolve: number; llm: number; bundle: number }[] }; // dev: how loading went (read by the soak test)
 if (import.meta.env.DEV) (window as any).__lwStats = stats;
 async function loadWorld(i: number) {
   loading = true;
@@ -533,9 +538,43 @@ async function judgeAheadTick() {
       }
     }
   } catch (e) {
+    // the vision model is not there (signed out, no key, offline): stop for this session. Each look opens a place in the engine, and
+    // looks that can never be judged would keep the reader's own place waiting behind them
+    if (!/no world is open|No such file/.test(String(e))) judgeBroken = true;
     if (import.meta.env.DEV) fetch("/__debug", { method: "POST", body: JSON.stringify({ kind: "judge-error", data: "ahead: " + String(e) }) }).catch(() => {});
   } finally { aheadBusy = false; }
 }
+
+// ---- the next place is opened in the engine before the reader gets there (it is kept, off screen), so scrolling into it shows it at once
+// instead of after the seconds a place takes to open. One at a time, only when nothing else is loading, and never twice.
+const preopened = new Set<string>();
+async function preopenTick() {
+  if (aheadBusy || judging || loading || ui.controlling || !ui.up || !loadedG || document.visibilityState !== "visible") return;
+  const gi = groups.findIndex((g) => sig(g) === sig(loadedG!));
+  if (gi < 0 || gi + 1 >= groups.length) return;
+  const k = worldGroup(gi + 1);
+  if (k <= gi) return;
+  const key0 = sig(groups[k]);
+  if (!ready.has(key0)) return; // (prepared in full first: pump() sees to that)
+  aheadBusy = true;
+  try {
+    const p = await preps.get(key0)!;
+    if (preopened.has(p.bundle)) return;
+    preopened.add(p.bundle);
+    const st0 = (await api.worldCmd({ cmd: "status" })) as { judged: number };
+    const t0 = performance.now();
+    await api.worldCmd({ cmd: "judge", bundle: p.bundle, dir: p.dir, out: `${await api.cacheDir()}/preopen-frame.png`, w: SIZE[0], h: SIZE[1], keys: ["Shot:0", "ShotP:0", "Narrative:0"] });
+    for (let n = 0; n < 400; n++) {
+      const st = (await api.worldCmd({ cmd: "status" })) as { judged: number };
+      if (st.judged > st0.judged) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    stats.preopened.push(Math.round(performance.now() - t0));
+  } catch { /* the place opens when the reader gets there instead */ } finally { aheadBusy = false; }
+}
+let preopenTimer = 0;
+onMounted(() => { preopenTimer = window.setInterval(preopenTick, 2500); });
+onBeforeUnmount(() => clearInterval(preopenTimer));
 let aheadTimer = 0;
 onMounted(() => { aheadTimer = window.setInterval(judgeAheadTick, 5000); });
 onBeforeUnmount(() => clearInterval(aheadTimer));
