@@ -1,8 +1,8 @@
 diff --git a/runtime/scene3d/src/model.rs b/runtime/scene3d/src/model.rs
-index c3d974f1..604d212b 100644
+index c3d974f1..3bf7073d 100644
 --- a/runtime/scene3d/src/model.rs
 +++ b/runtime/scene3d/src/model.rs
-@@ -314,6 +314,16 @@ pub fn toon_models(world: &mut World) {
+@@ -314,11 +314,40 @@ pub fn toon_models(world: &mut World) {
      super::shade_scene(world);
  }
  
@@ -19,7 +19,31 @@ index c3d974f1..604d212b 100644
  /// Every model ready (loaded, spawned, its clip set up, its toon surfaces on) before the first frame is drawn: a frame
  /// never shows a model half-loaded. It gives up when no model has moved a stage (loaded, spawned, ready, surfaces on) for
  /// 60 s, not after 60 s in all: prechorus's 477 models load for about a minute and then turn ready together, so at load
-@@ -350,11 +360,18 @@ pub fn await_models(app: &mut App) -> Result<(), String> {
+ /// 13-20 a count of ready models alone refused it half the time (10-26).
+ pub fn await_models(app: &mut App) -> Result<(), String> {
++    // with a host drawing another world between the updates, this one isn't rendered while it waits: its half-loaded frames
++    // are never shown, and rendering them took the GPU from the world on screen and slowed the load itself
++    let off: Vec<Entity> = if WHILE_WAITING.with_borrow(Option::is_some) {
++        let world = app.world_mut();
++        let mut q = world.query::<(Entity, &mut Camera)>();
++        q.iter_mut(world).filter_map(|(e, mut c)| c.is_active.then(|| { c.is_active = false; e })).collect()
++    } else {
++        Vec::new()
++    };
++    let done = wait_for_models(app);
++    for e in off {
++        if let Some(mut c) = app.world_mut().get_mut::<Camera>(e) {
++            c.is_active = true;
++        }
++    }
++    done
++}
++
++fn wait_for_models(app: &mut App) -> Result<(), String> {
+     let mut t0 = std::time::Instant::now();
+     let mut most = 0usize;
+     loop {
+@@ -350,11 +379,18 @@ pub fn await_models(app: &mut App) -> Result<(), String> {
              most = done;
              t0 = std::time::Instant::now();
          }

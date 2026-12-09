@@ -208,6 +208,16 @@ fn tame_hdri(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A model too heavy to draw live is thinned, once (lighten.rs); one that can't be is used as it is.
+async fn lighten_model(gltf: PathBuf) {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()); // two places may ask for the same model
+    let _one = ONE.lock().await;
+    let done = tauri::async_runtime::spawn_blocking(move || crate::lighten::lighten(&gltf).map_err(|e| (gltf, e))).await;
+    if let Ok(Err((gltf, e))) = done {
+        eprintln!("lanthorn: couldn't thin {}: {e}", gltf.display());
+    }
+}
+
 async fn fetch_asset(client: &reqwest::Client, root: &Path, a: &AssetReq) -> Result<(), String> {
     if !safe(&a.id) || !["1k", "2k"].contains(&a.res.as_str()) {
         return Err(format!("bad asset request {}/{}", a.kind, a.id));
@@ -222,6 +232,9 @@ async fn fetch_asset(client: &reqwest::Client, root: &Path, a: &AssetReq) -> Res
     if dir.join("license.json").exists() && (want.is_empty() || dir.join(&want).exists()) {
         if a.kind == "hdri" {
             let _ = tame_hdri(&dir.join(&want)); // (a sky fetched by an earlier build is capped the first time it is used)
+        }
+        if a.kind == "model" {
+            lighten_model(dir.join(&want)).await; // (as is a heavy model)
         }
         return Ok(());
     }
@@ -250,6 +263,7 @@ async fn fetch_asset(client: &reqwest::Client, root: &Path, a: &AssetReq) -> Res
                     }
                 }
             }
+            lighten_model(dir.join(&main)).await;
         }
         "hdri" => {
             let url = files["hdri"][&a.res]["hdr"]["url"].as_str().ok_or_else(|| format!("no HDR at {} for {}", a.res, a.id))?;

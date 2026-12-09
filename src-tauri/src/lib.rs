@@ -1,6 +1,7 @@
 mod cache;
 mod images;
 mod library;
+mod lighten;
 mod writing;
 mod package;
 mod llm;
