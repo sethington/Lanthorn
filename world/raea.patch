@@ -1,0 +1,42 @@
+diff --git a/runtime/scene3d/src/model.rs b/runtime/scene3d/src/model.rs
+index c3d974f1..604d212b 100644
+--- a/runtime/scene3d/src/model.rs
++++ b/runtime/scene3d/src/model.rs
+@@ -314,6 +314,16 @@ pub fn toon_models(world: &mut World) {
+     super::shade_scene(world);
+ }
+ 
++thread_local! {
++    static WHILE_WAITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
++}
++
++/// What this thread does between updates while it waits for models (a host keeps drawing the world already on screen, so
++/// loading the next one doesn't freeze it). None takes it away.
++pub fn while_waiting(f: Option<Box<dyn FnMut()>>) {
++    WHILE_WAITING.with_borrow_mut(|w| *w = f);
++}
++
+ /// Every model ready (loaded, spawned, its clip set up, its toon surfaces on) before the first frame is drawn: a frame
+ /// never shows a model half-loaded. It gives up when no model has moved a stage (loaded, spawned, ready, surfaces on) for
+ /// 60 s, not after 60 s in all: prechorus's 477 models load for about a minute and then turn ready together, so at load
+@@ -350,11 +360,18 @@ pub fn await_models(app: &mut App) -> Result<(), String> {
+             most = done;
+             t0 = std::time::Instant::now();
+         }
+-        if t0.elapsed().as_secs_f64() > 60.0 {
++        // a handful of models left and nothing moving is a hung load (a retry succeeds at once): give up sooner than for a big scene still working through hundreds
++        let patience = if most > 0 && waiting <= 3 { 12.0 } else { 60.0 };
++        if t0.elapsed().as_secs_f64() > patience {
+             let [l, s, r] = stages;
+-            return Err(format!("{waiting} model(s) didn't load: none moved a stage in 60 s ({l} loading, {s} spawning, {r} ready without their surfaces)"));
++            return Err(format!("{waiting} model(s) didn't load: none moved a stage in {patience} s ({l} loading, {s} spawning, {r} ready without their surfaces)"));
+         }
+         app.update();
+         std::thread::sleep(std::time::Duration::from_millis(1));
++        // taken out while it runs: a model it waits for itself doesn't call it again
++        if let Some(mut f) = WHILE_WAITING.with_borrow_mut(Option::take) {
++            f();
++            WHILE_WAITING.with_borrow_mut(|w| *w = Some(f));
++        }
+     }
+ }

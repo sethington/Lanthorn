@@ -11,7 +11,10 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 rm -rf "$RAEA/lanthorn-world" && mkdir -p "$RAEA/lanthorn-world"
 cp -R "$HERE/world/Cargo.toml" "$HERE/world/src" "$RAEA/lanthorn-world/"
 grep -q '"lanthorn-world"' "$RAEA/Cargo.toml" || sed -i '' 's|^members = \[|members = [\n  "lanthorn-world",|' "$RAEA/Cargo.toml"
-cd "$RAEA" && RAEA_BUNDLE_SKIP=1 cargo build --release -p lanthorn-world
+# the engine changes Lanthorn needs (world/raea.patch), applied once
+cd "$RAEA"
+git apply --reverse --check "$HERE/world/raea.patch" 2>/dev/null || git apply "$HERE/world/raea.patch" || { echo "world/raea.patch doesn't apply to this raea checkout" >&2; exit 1; }
+RAEA_BUNDLE_SKIP=1 cargo build --release -p lanthorn-world
 echo "built: $RAEA/target/release/lanthorn-world"
 
 if [ "$STAGE" = 1 ]; then
