@@ -47,14 +47,14 @@ The picture is a live raea world drawn by a native library (`liblanthorn_world.d
 loads at run time. It carries the whole engine, so it is built separately, inside a raea checkout:
 
 ```bash
-git clone --depth 1 https://github.com/shinyobjectz/raea ~/sites/raea   # once; needs cmake (brew install cmake)
+git clone --depth 1 --branch v0.1.17 https://github.com/shinyobjectz/raea ~/sites/raea   # once, at the release Lanthorn is built against; needs cmake (brew install cmake)
 npm run world      # builds the library (a few minutes the first time) and stages a stripped copy in src-tauri/world/ (~140 MB)
 npm run tauri dev  # development: loads ~/sites/raea/target/release/liblanthorn_world.dylib
 npm run bundle     # release: builds the library, then the .app with the library inside (Contents/Resources/world/)
 ```
 
 `LANTHORN_WORLD_LIB=/path/to/lib.dylib` overrides where the app looks. The released app still needs the `raea` CLI on the
-user's machine (it bundles each scene), and a distributable build must be signed and notarised with your Developer ID: the
+user's machine (it bundles each scene; use the same release as the checkout, v0.1.17, from `curl -fsSL https://raea.io/install | sh`), and a distributable build must be signed and notarised with your Developer ID: the
 library is signed with the app, so no extra entitlement is needed when both use the same identity.
 
 In the reader, the picture follows the text. Click it to take the camera: drag to look, W/S zoom, A/D slide left and right,

@@ -1,17 +1,19 @@
 diff --git a/runtime/scene3d/src/model.rs b/runtime/scene3d/src/model.rs
-index c3d974f1..3bf7073d 100644
+index a863f854..5f762977 100644
 --- a/runtime/scene3d/src/model.rs
 +++ b/runtime/scene3d/src/model.rs
-@@ -314,11 +314,40 @@ pub fn toon_models(world: &mut World) {
-     super::shade_scene(world);
+@@ -333,6 +333,18 @@ pub fn await_models(_app: &mut App) -> Result<(), String> {
+     Ok(())
  }
  
++#[cfg(not(target_arch = "wasm32"))]
 +thread_local! {
 +    static WHILE_WAITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
 +}
 +
 +/// What this thread does between updates while it waits for models (a host keeps drawing the world already on screen, so
 +/// loading the next one doesn't freeze it). None takes it away.
++#[cfg(not(target_arch = "wasm32"))]
 +pub fn while_waiting(f: Option<Box<dyn FnMut()>>) {
 +    WHILE_WAITING.with_borrow_mut(|w| *w = f);
 +}
@@ -19,33 +21,9 @@ index c3d974f1..3bf7073d 100644
  /// Every model ready (loaded, spawned, its clip set up, its toon surfaces on) before the first frame is drawn: a frame
  /// never shows a model half-loaded. It gives up when no model has moved a stage (loaded, spawned, ready, surfaces on) for
  /// 60 s, not after 60 s in all: prechorus's 477 models load for about a minute and then turn ready together, so at load
- /// 13-20 a count of ready models alone refused it half the time (10-26).
- pub fn await_models(app: &mut App) -> Result<(), String> {
-+    // with a host drawing another world between the updates, this one isn't rendered while it waits: its half-loaded frames
-+    // are never shown, and rendering them took the GPU from the world on screen and slowed the load itself
-+    let off: Vec<Entity> = if WHILE_WAITING.with_borrow(Option::is_some) {
-+        let world = app.world_mut();
-+        let mut q = world.query::<(Entity, &mut Camera)>();
-+        q.iter_mut(world).filter_map(|(e, mut c)| c.is_active.then(|| { c.is_active = false; e })).collect()
-+    } else {
-+        Vec::new()
-+    };
-+    let done = wait_for_models(app);
-+    for e in off {
-+        if let Some(mut c) = app.world_mut().get_mut::<Camera>(e) {
-+            c.is_active = true;
-+        }
-+    }
-+    done
-+}
-+
-+fn wait_for_models(app: &mut App) -> Result<(), String> {
-     let mut t0 = std::time::Instant::now();
-     let mut most = 0usize;
-     loop {
-@@ -350,11 +379,18 @@ pub fn await_models(app: &mut App) -> Result<(), String> {
+@@ -386,12 +398,19 @@ pub fn await_models(app: &mut App) -> Result<(), String> {
              most = done;
-             t0 = std::time::Instant::now();
+             t0 = bevy::platform::time::Instant::now();
          }
 -        if t0.elapsed().as_secs_f64() > 60.0 {
 +        // a handful of models left and nothing moving is a hung load (a retry succeeds at once): give up sooner than for a big scene still working through hundreds
@@ -55,6 +33,7 @@ index c3d974f1..3bf7073d 100644
 -            return Err(format!("{waiting} model(s) didn't load: none moved a stage in 60 s ({l} loading, {s} spawning, {r} ready without their surfaces)"));
 +            return Err(format!("{waiting} model(s) didn't load: none moved a stage in {patience} s ({l} loading, {s} spawning, {r} ready without their surfaces)"));
          }
+         if off.is_none() { off = Some(raea_sys_post::views::off(app.world_mut())); }
          app.update();
          std::thread::sleep(std::time::Duration::from_millis(1));
 +        // taken out while it runs: a model it waits for itself doesn't call it again

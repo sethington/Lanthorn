@@ -7,7 +7,7 @@ import { Capsule3d, Cone, Cuboid, Cylinder, Mesh3d, Plane3d } from "raea/mesh";
 import { AmbientLight, DirectionalLight, PointLight } from "raea/light";
 import { Quat, Transform } from "raea/transform";
 import { Camera3d } from "raea/camera";
-import { Character, blend, held, pose as annyPose, registerBody, skinJoints } from "raea/character";
+import { Character, blend, held, pose as annyPose, registerBody, skinJoints, somaName } from "raea/character";
 import { clipPose, readClips } from "raea/clip";
 import annyMan from "./media/characters/man/skeleton.json" with { type: "json" };
 import annyWoman from "./media/characters/woman/skeleton.json" with { type: "json" };
@@ -362,7 +362,10 @@ function Seabird({ fig, ax, az, yawA, f }: { fig: any; ax: number; az: number; y
 type Q4 = [number, number, number, number];
 const qMul = (a: Q4, b: Q4): Q4 => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 /** how much of the idle clip each joint takes (the legs and hips take none: a sitter's stay seated, feet stay planted) */
-const ALIVE = (j: string) => (/^(LowerBack|Spine1?|Neck1?|Head)$/.test(j) ? 1 : /Shoulder$/.test(j) ? 0.5 : /Arm$/.test(j) ? 0.12 : /Hand|Finger|Thumb/.test(j) ? 0.15 : 0);
+const ALIVE = (n: string) => {
+  const j = somaName(n); // (the clips name a body's joints as the character tool does: pelvis, spine_01, thigh_l...)
+  return /^(Spine[12]|Chest|Neck[12]|Head)$/.test(j) ? 1 : /Shoulder$/.test(j) ? 0.5 : /Arm$/.test(j) ? 0.12 : /Hand/.test(j) ? 0.15 : 0;
+};
 /** a held pose given the clip's own changes since its first frame; the clip is run there and back, so it never jumps */
 function alive(P: any, clip: any, t: number, w: number): any {
   const joints: string[] = (clipsMan as any).joints;
@@ -595,15 +598,15 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
     const dirA = (s: number, a: number, side: number): [number, number, number] => [side, -Math.cos(a), -Math.sin(a)]; // a limb hanging from a joint, swung by a (negative = forward)
     const out = 0.1; // arms hang a little away from the body
     const aims: Record<string, [number, number, number]> = {
-      RightUpLeg: dirA(0, A.hipL, 0),
-      RightLeg: dirA(0, A.hipL + A.kneeL + (seated && fig.onMachine ? 0.5 : 0), 0),
-      LeftUpLeg: dirA(0, A.hipR, 0),
-      LeftLeg: dirA(0, A.hipR + A.kneeR + (seated && fig.onMachine ? 0.5 : 0), 0),
+      RightLeg: dirA(0, A.hipL, 0),
+      RightShin: dirA(0, A.hipL + A.kneeL + (seated && fig.onMachine ? 0.5 : 0), 0),
+      LeftLeg: dirA(0, A.hipR, 0),
+      LeftShin: dirA(0, A.hipR + A.kneeR + (seated && fig.onMachine ? 0.5 : 0), 0),
       RightArm: dirA(0, A.shL, -out),
       RightForeArm: dirA(0, A.shL + A.elL, -out * 0.6),
       LeftArm: dirA(0, A.shR, out),
       LeftForeArm: dirA(0, A.shR + A.elR, out * 0.6),
-      Spine1: [0, Math.cos(A.lean + (fig.look?.old ? -0.16 : 0)), Math.sin(A.lean + (fig.look?.old ? -0.16 : 0))],
+      Chest: [0, Math.cos(A.lean + (fig.look?.old ? -0.16 : 0)), Math.sin(A.lean + (fig.look?.old ? -0.16 : 0))],
       Head: [Math.sin(headYaw) * 0.6, Math.cos(headPitch), Math.sin(headPitch) * 0.8],
     };
     // the clothes and hair are painted on the body (scripts/dress-people.py): vertex colours, so they move exactly with the skin
@@ -623,7 +626,7 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
     // a dress or tunic has volume the painted body lacks: a skirt hung from the hips (in the skin's own frame)
     let skirt: any = null;
     {
-      const hp = ((skinJoints(skel, annyPose(skel, P)) as any[]).find((j) => j.name === "spine05")?.pos ?? [0, 1, 0]) as V3;
+      const hp = ((skinJoints(skel, annyPose(skel, P)) as any[]).find((j) => j.name === "pelvis")?.pos ?? [0, 1, 0]) as V3;
       const hj = ((skinJoints(skel, annyPose(skel, P)) as any[]).find((j) => j.name === "head")?.pos ?? [0, 1.55, 0.03]) as V3; // (the base of the skull)
       skirt = (
         <Entity transform={at(px, rootY, pz, rot(0, yawA)).withScale([sc, sc, sc])}>
@@ -644,7 +647,7 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
             );
           })()}
           {(fig.look?.items ?? []).map((it: any, n: number) => {
-            const JN: Record<string, string> = { head: "head", chest: "spine01", hips: "spine05", back: "spine02", hand_r: "wrist.R", hand_l: "wrist.L", feet: "foot.R" };
+            const JN: Record<string, string> = { head: "head", chest: "spine_03", hips: "pelvis", back: "spine_02", hand_r: "hand_r", hand_l: "hand_l", feet: "foot_r" };
             const jt = (skinJoints(skel, annyPose(skel, P)) as any[]).find((j) => j.name === JN[it.at]);
             if (!jt) return null;
             const r = it.r ?? [0, 0, 0];
@@ -701,7 +704,7 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
     }
     return (
       <>
-        <Character body={bodyName} name={`${bodyName}-${String(fig.ref).replace(/[^a-z0-9]/gi, "")}-${Math.round((fig.x + 50) * 10)}`} pose={P} position={[px, rootY, pz]} yaw={yawA} scale={sc} outline={false}>
+        <Character body={bodyName} name={`${bodyName}-${String(fig.ref).replace(/[^a-z0-9]/gi, "")}-${Math.round((fig.x + 50) * 10)}`} pose={P} position={[px, rootY, pz]} yaw={yawA} scale={sc} outline={false} hair={false}>
           {LK ? (
             <>
               <StandardMaterial material="skin" base_color={LK.skin} perceptual_roughness={1} metallic={0} reflectance={0.02} />

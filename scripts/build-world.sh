@@ -1,6 +1,8 @@
 #!/bin/sh
 # Build lanthorn-world inside a raea checkout (it needs raea's workspace: its vendored patches and lockfile).
 #   scripts/build-world.sh [--stage] [path/to/raea]        default ~/sites/raea
+# The raea checkout is the v0.1.17 release (git clone --branch v0.1.17), and `raea` on the PATH the same version: the runtime
+# (runtime/scene.tsx) and the people (runtime/characters/) are written for that SDK.
 # Needs: Rust, cmake. Output: <raea>/target/release/liblanthorn_world.dylib (and the lanthorn-world test binary).
 # --stage also copies a stripped dylib to src-tauri/world/, where `tauri build --config src-tauri/tauri.release.conf.json`
 # bundles it into the app (npm run bundle does both).

@@ -162,7 +162,7 @@ def compact(js, blob):
     return out
 
 def dress(name):
-    d = os.path.join(HERE, "runtime", "characters", name)
+    d = os.path.join(os.environ.get("CHARS") or os.path.join(HERE, "runtime", "characters"), name)
     src = os.path.join(d, "undressed.glb")
     if not os.path.exists(src): shutil.copy(os.path.join(d, "body.glb"), src)
     js, blob = read_glb(src)
@@ -175,10 +175,11 @@ def dress(name):
     jt = accessor_data(js, blob, A["JOINTS_0"], np.uint16, 4)
     wt = accessor_data(js, blob, A["WEIGHTS_0"], np.float32, 4)
     idx = accessor_data(js, blob, P["indices"], {5121: np.uint8, 5123: np.uint16, 5125: np.uint32}[js["accessors"][P["indices"]]["componentType"]], 1).reshape(-1, 3).astype(np.uint32)
-    # the mesh is in Anny's own rest frame: the skeleton's joint heads there are bind.heads
-    J = {j["name"]: np.array(sk["bind"]["heads"][i]) for i, j in enumerate(sk["joints"])}
+    # the mesh is in the body's rest frame (Anny's A-pose, y up, facing +z): the skeleton's joint heads are where its joints are
+    H = {j["name"]: np.array(j["head"]) for j in sk["joints"]}
+    J = {"Neck": H["neck_01"], "Hips": H["pelvis"], "LeftLeg": H["calf_l"], "LeftFoot": H["foot_l"], "LeftHand": H["hand_l"], "LeftArm": H["upperarm_l"]}
     o = OUTFIT[name]
-    # the body at rest is in the T-pose (arms out along x), y up, facing +z
+    # the body at rest is in the A-pose (arms angled down from the shoulders), y up, facing +z
     neck_y, hips_y = J["Neck"][1], J["Hips"][1]
     knee_y, ankle_y = J["LeftLeg"][1], J["LeftFoot"][1]
     wrist_x = abs(J["LeftHand"][0])
