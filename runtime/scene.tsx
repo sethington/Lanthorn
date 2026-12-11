@@ -2322,7 +2322,7 @@ function Scene() {
       ) : null}
       {STYLE === "dream" ? (
         <>
-          <Look mode="paint" bands={4} shadow={lookTone("#cbc8e4")} mid={lookTone("#efdbe8")} grain={0.5} rag={3.6} stroke={0.7} wash={0.85} saturate={0.95} cloudShadows={0.35} sky={skyColours()} />
+          <Look mode="paint" bands={4} shadow={lookTone("#cbc8e4")} mid={lookTone("#efdbe8")} grain={0.5} rag={3.6} stroke={0.7} saturate={0.95} cloudShadows={0.35} sky={skyColours()} />
           <Bloom intensity={0.9} threshold={0.85} />
           <Grade temperature={-0.02 + NIGHT_COOL} vignette={0.15 + 0.25 * TONES[0].dark} />
         </>
