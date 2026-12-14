@@ -54,7 +54,7 @@ export async function makeProps(phrases: string[], kinds: Record<string, "prop" 
     const group = todo.filter((t) => t.big === big);
     if (!group.length) continue;
     try {
-      const got = await askMany(propSystem(big), group.map((t) => ({ name: t.what, ask: `${big ? "Set piece" : "Prop"}${big ? ". Build what belongs in this place and period (its own architecture and materials), never a modern building unless the text says so. A cluster of 3-8 buildings or one great structure." : ""}` })));
+      const got = await askMany(propSystem(big), group.map((t) => ({ name: t.what, ask: `${big ? "Set piece" : "Prop"}${big ? ". Build what belongs in this place and period (its own architecture and materials), never a modern building unless the text says so. For a town or village, a cluster of 3-8 buildings; for anything else, build that one thing itself and no buildings." : ""}` })));
       for (const t of group) {
         const item = got[t.what.toLowerCase()];
         const p = item ? parseParts(JSON.stringify(item), big) : null;

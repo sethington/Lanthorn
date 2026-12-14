@@ -209,7 +209,7 @@ function prepare(gi: number, full = true): Promise<Prep> {
       const tl3 = performance.now();
       const [outfits, rigs] = await Promise.all([
         people.length ? makeOutfits(uniq(people).map((g) => ({ key: g.ref, desc: descOf(g.ref), feedback: full ? takeRedo("outfit", g.ref) : undefined })), !full) : Promise.resolve({} as Record<string, Outfit>),
-        creatures.length ? makeRigs(uniq(creatures).map((g) => ({ key: g.ref, desc: descOf(g.ref), feedback: full ? takeRedo("rig", g.ref) : undefined })), !full) : Promise.resolve({} as Record<string, Rig>),
+        creatures.length ? makeRigs(uniq(creatures).map((g) => ({ key: g.ref, desc: g.creature?.person ? `upright ${descOf(g.ref)}. A character in the story: design it standing on two legs with arms and small hands, wearing clothes, a large friendly head, about 1 m tall` : descOf(g.ref), feedback: full ? takeRedo("rig", g.ref) : undefined })), !full) : Promise.resolve({} as Record<string, Rig>),
       ]);
       tLlm += performance.now() - tl3;
       if (Object.keys(outfits).length || Object.keys(rigs).length) r = resolveScene(whole, props.bible, { ...ropts, rigs: Object.keys(rigs).length ? rigs : undefined, outfits: Object.keys(outfits).length ? outfits : undefined, procs: procsMade, roomSpec: r.room?.style === "custom" ? r.room : undefined });

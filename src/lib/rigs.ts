@@ -58,7 +58,7 @@ export function parseRig(text: string): Rig | null {
 }
 
 // ---- the built-in builders (and the examples the model is shown)
-export type Traits = { cls: "quad" | "bird" | "snake" | "upright"; size: number; body: string; belly: string; dark: string; ears: string; tail: string; snout: string; dress?: string; species?: string };
+export type Traits = { cls: "quad" | "bird" | "snake" | "upright"; size: number; body: string; belly: string; dark: string; ears: string; tail: string; snout: string; dress?: string; species?: string; /** a storybook character: big head, short legs, always dressed */ story?: boolean };
 const LEGS: Record<string, number> = { rabbit: 0.26, hedgehog: 0.14, mouse: 0.2, cat: 0.38, squirrel: 0.28, pig: 0.3, sheep: 0.48, bear: 0.45, dog: 0.5, fox: 0.45, wolf: 0.55, goat: 0.5, cow: 0.55, horse: 0.78, deer: 0.78, lion: 0.5, frog: 0.14 };
 export function rigFor(t: Traits): Rig {
   const s = t.size;
@@ -77,6 +77,26 @@ export function rigFor(t: Traits): Rig {
     for (const sd of [-1, 1]) add(`eye${sd}`, "head", "ell", R([0.016, 0.016, 0.016]), "#e8c030", [sd * 0.055, 0.03, 0.07]);
     add("tongue", "head", "ell", R([0.008, 0.004, 0.06]), "#b0303c", [0, -0.01, 0.18]);
     return { parts: P, gait: "walk", height: s * 0.3 };
+  }
+  if (t.story) {
+    // a storybook character: round, short-legged, large-headed, in a coat, with its own ears and muzzle
+    const coat = t.dress ?? "#8a4b3a";
+    add("hips", null, "ell", R([0.17, 0.12, 0.14]), "#4a3a30", [0, 0.42, 0], { role: "body" });
+    add("chest", "hips", "ell", R([0.22, 0.27, 0.18]), coat, [0, 0.05, 0], { o: [0, 0.18, 0] });
+    add("shirt", "chest", "ell", R([0.09, 0.16, 0.05]), "#e8e0cc", [0, 0.2, 0.15]);
+    add("head", "chest", "ell", R([0.23, 0.22, 0.21]), t.body, [0, 0.44, 0.02], { role: "head", o: [0, 0.15, 0] });
+    add("muzzle", "head", "ell", R(t.snout === "long" || t.snout === "beak" ? [0.075, 0.065, 0.14] : [0.11, 0.08, 0.08]), t.snout === "beak" ? "#d8952a" : t.belly, [0, 0.1, 0.18]);
+    add("nose", "muzzle", "ell", R([0.04, 0.035, 0.035]), t.snout === "long" ? "#e79aa6" : "#2a1c18", [0, 0.01, t.snout === "long" ? 0.14 : 0.08]);
+    eye("head", 0.09, 0.22, 0.18, 0.038); eye("head", -0.09, 0.22, 0.18, 0.038);
+    for (const sd of [-1, 1]) {
+      if (t.ears !== "none") add(`ear${sd}`, "head", "ell", R(t.ears === "long" ? [0.05, 0.19, 0.03] : [0.07, 0.07, 0.035]), t.body, [sd * 0.14, 0.31, 0], { role: "ear", side: sd, o: [0, t.ears === "long" ? 0.14 : 0.03, 0] });
+      add(`arm${sd}`, "chest", "ell", R([0.065, 0.2, 0.065]), coat, [sd * 0.21, 0.32, 0], { role: "arm", side: sd, phase: sd > 0 ? 0 : 1, r: [0, 0, sd * 0.35], o: [0, -0.16, 0] });
+      add(`hand${sd}`, `arm${sd}`, "ell", R([0.06, 0.065, 0.05]), "#e8a9a0", [0, -0.35, 0]);
+      add(`leg${sd}`, "hips", "ell", R([0.085, 0.2, 0.085]), "#4a3a30", [sd * 0.1, 0, 0], { role: "leg", side: sd, phase: sd > 0 ? 1 : 0, o: [0, -0.19, 0] });
+      add(`foot${sd}`, `leg${sd}`, "ell", R([0.085, 0.05, 0.14]), t.dark, [0, -0.37, 0.05]);
+    }
+    if (t.tail === "long" || t.tail === "bushy") add("tail", "hips", "ell", R(t.tail === "bushy" ? [0.08, 0.08, 0.26] : [0.025, 0.025, 0.3]), t.dark, [0, 0, -0.1], { role: "tail", r: [-0.6, 0, 0], o: [0, 0, -0.24] });
+    return { parts: P, gait: "walk", height: s * 1.3 };
   }
   if (t.cls === "upright") {
     // two legs, a stooped body, long arms and a round head with large eyes: an ape, a goblin, a ghost, until the model draws its own

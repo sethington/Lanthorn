@@ -19,7 +19,7 @@ const TEXTURES = (catalog as any).textures as Tagged[];
 
 export type Placed = { id: string; file: string; pos: [number, number, number]; rotY: number; scale: number; label: string; parts?: import("./props").Part[] };
 type SkyRef = { id: string; file: string };
-export type Creature = { /** a sea bird's wingspan in metres: drawn long-winged and gliding */ wings?: number; /** a real low-poly model of it (src/catalog/creatures.json), else it is built from the book's words */ model?: string; species: string; cls: "quad" | "bird" | "snake" | "upright"; size: number; body: string; belly: string; dark: string; ears: "long" | "round" | "point" | "floppy" | "none"; tail: "puff" | "long" | "bushy" | "short" | "none"; snout: "short" | "long" | "beak" | "flat"; dress?: string; legs: number };
+export type Creature = { /** a sea bird's wingspan in metres: drawn long-winged and gliding */ wings?: number; /** a real low-poly model of it (src/catalog/creatures.json), else it is built from the book's words */ model?: string; species: string; cls: "quad" | "bird" | "snake" | "upright"; size: number; body: string; belly: string; dark: string; ears: "long" | "round" | "point" | "floppy" | "none"; tail: "puff" | "long" | "bushy" | "short" | "none"; snout: "short" | "long" | "beak" | "flat"; dress?: string; legs: number; /** a character of the story who lives as a person does: stands upright, dressed */ person?: boolean };
 export type Fig = {
   ref: string;
   kind: "man" | "woman" | "eloi" | "generic" | "creature";
@@ -690,14 +690,14 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     if (nonPerson) {
       const cr = creatureLook(sj.ref, cdesc, rng(hash(`${sj.ref}:look`))) ?? genericCreature(`${sj.ref} ${cdesc}`);
       const bm = cr.model ? (beasts as any)[cr.model] : null;
-      const rig0 = bm ? ({ parts: [], gait: "walk", height: Math.max(bm.height, bm.len * 0.55) * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()), body: bm.height * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) } as Rig) /* (framed to fit its length as well as its height) */ : opts.rigs?.[sj.ref] ?? rigFor({ ...cr, ears: cr.ears, species: cr.species });
       // an animal that talks and dresses, or talks where there are no people (Mole and Rat, a fable), lives as a person does: draw it near a child's height, so its chairs, doors and the camera fit it
       const personLike = !!opts.talkers?.includes(sj.ref) && (!!cr.dress || !bible.characters.some((c) => c.kind === "person" && scene.subjects.some((x) => x.ref === c.id)));
+      const rig0 = bm ? ({ parts: [], gait: "walk", height: Math.max(bm.height, bm.len * 0.55) * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()), body: bm.height * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) } as Rig) /* (framed to fit its length as well as its height) */ : opts.rigs?.[sj.ref] ?? rigFor({ ...cr, ...(personLike ? { story: true } : {}) });
       const grow = personLike && rig0.height < 0.8 ? Math.min(1.35, 0.8 + rig0.height * 0.6) / rig0.height : 1;
       const rig = grow === 1 ? rig0 : grown(rig0, grow);
       const wings = cr.cls === "bird" ? seaWings(`${sj.ref} ${cdesc}`, bible.locations.find((l) => l.id === scene.location)?.desc ?? "") : 0;
       if (wings) { figures.push({ ref: sj.ref, kind: "creature", creature: { ...cr, wings, body: "#e9e6df" }, rig: { parts: [], gait: "fly", height: 1.2, body: 0.3 } as unknown as Rig, pose: "standing", x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: 1 }); continue; }
-      figures.push({ ref: sj.ref, kind: "creature", creature: bm ? { ...cr, ...({ modelInfo: { name: cr.model, file: `creatures/${cr.model}.glb`, scale: bm.scale * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) * grow, yaw: bm.yaw, idle: bm.idle ?? bm.any, walk: bm.walk ?? bm.idle ?? bm.any, jump: bm.jump } } as any) } : cr, rig, pose: pose === "seated" || pose === "crouch" ? "standing" : pose, x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: Math.max(0.3, Math.min(3, rig.height * 0.6)) });
+      figures.push({ ref: sj.ref, kind: "creature", creature: bm ? { ...cr, person: personLike, ...({ modelInfo: { name: cr.model, file: `creatures/${cr.model}.glb`, scale: bm.scale * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) * grow, yaw: bm.yaw, idle: bm.idle ?? bm.any, walk: bm.walk ?? bm.idle ?? bm.any, jump: bm.jump } } as any) } : { ...cr, person: personLike }, rig, pose: pose === "seated" || pose === "crouch" ? "standing" : pose, x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: Math.max(0.3, Math.min(3, rig.height * 0.6)) });
       continue;
     }
     // when the description does not say man or woman, the scene's own words for what this person does can (she took, the woman saw)
@@ -816,6 +816,22 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     // the room ran out of seats: a stool right under them (without it the hips float at seat height)
     for (const fg of unseated) assets.push({ id: "proc:fx-stool", file: "", pos: [fg.x, 0, fg.z], rotY: 0, scale: 1, label: "stool", parts: furniture("stool", 0, 0, 0.46) });
   }
+  /** place a plant named in the text; false when the phrase is not a plant */
+  const plant = (p: string): boolean => {
+    const w = p.toLowerCase();
+    if (/\b(house|cottage|hut|wall|gate|pot|vase|basket|hat|crown|bed|skirt|rope)\b/.test(w)) return false;
+    const hedge = /\bhedge(s|rows?)?\b/.test(w);
+    const kind = hedge || /\b(bush(es)?|shrubs?|brambles?|thickets?)\b/.test(w) ? "shrub_01" : /\b(wild ?flowers?|flowers?|blossoms?|daisies|buttercups|primroses)\b/.test(w) ? "celandine_01" : /\b(reeds?|rushes|long grass|tall grass)\b/.test(w) ? "grass_medium_02" : /\bferns?\b/.test(w) ? "fern_02" : null;
+    const m = kind ? MODELS.find((x) => x.id === kind) : undefined;
+    if (!m) return false;
+    const n = hedge ? 24 : kind === "shrub_01" ? 4 : 22;
+    for (let i = 0; i < n && assets.length < 48; i++) {
+      if (hedge && /\bgap\b/.test(w) && (i >> 1 === 5 || i >> 1 === 6)) continue;
+      const high = hedge ? 1.3 : kind === "shrub_01" ? 0.8 + r() * 0.5 : kind === "celandine_01" ? 0.35 + r() * 0.25 : 0.6 + r() * 0.35;
+      place(m, hedge ? ((i >> 1) - 5.5) * 0.8 + (i % 2) * 0.4 : (r() - 0.5) * (kind === "shrub_01" ? 12 : 9), hedge ? -6.5 - (i % 2) * 0.55 + (r() - 0.5) * 0.3 : -1 - r() * 6, high, p);
+    }
+    return true;
+  };
   // anything named that we couldn't place (and isn't part of the hero) is reported, not invented
   const heroish = /\b(time[- ]machine|machine|levers?|quartz|dials?|saddle|traveller|traveler)\b/;
   // on a raft or a small boat in open water: the sea runs right up to the camera and a deck is built under the people (never a lawn beside the sea)
@@ -850,6 +866,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
         continue;
       }
     }
+    // hedges, flowers and reeds are grown from the plant models, never built from shapes (which came out as cottages)
+    if (!room && plant(p)) continue;
     const pm = matchPkg(p, pkg.models);
     const bk = !pm && kind === "exterior" ? buildingKind(p) : undefined;
     if (bk && assets.length < 30 && !assets.some((a) => a.id === `bld:${bk[0]}`)) {
@@ -1202,7 +1220,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt147";
+export const RUNTIME_VERSION = "rt150";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
