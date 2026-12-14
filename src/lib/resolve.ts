@@ -940,7 +940,7 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     for (const g of figures) if (g.kind === "creature" && !/^(whale|fish|piranha)$/.test(g.creature?.species ?? "")) { g.x = cl(g.x, afloat.x, hx); g.z = cl(g.z, afloat.z, hz); }
   }
   // before there is any land (the deep, the void, the gathered waters), with nobody and nothing standing, the sea runs right up to the camera
-  const openSea = kind === "exterior" && !figures.length && !assets.length && /\b(the deep|void|firmament|formless|waters)\b/.test(sceneText.replace(/_/g, " ")) && !/\b(shore|beach|land|field|garden|ground|harbou?r|bank|bridge|quay)\b/.test(sceneText.replace(/_/g, " "));
+  const openSea = kind === "exterior" && !figures.length && !assets.length && (/\b(the deep|void|firmament|formless|waters)\b/.test(sceneText.replace(/_/g, " ")) || (presence && /\b(darkness|primordial)\b/.test(sceneText.replace(/_/g, " ")))) && !/\b(shore|beach|land|field|garden|ground|harbou?r|bank|bridge|quay)\b/.test(sceneText.replace(/_/g, " "));
   const water: Resolved["water"] = kind === "exterior" && (wet || afloatW || openSea) && !/\b(rain|raindrop)\b/.test(locText) ? {
     zEdge: afloatW || openSea ? 30 : /\b(lakes?|rivers?|harbou?rs?)\b/.test(sceneText) ? -9 : -6,
     mood: /\b(red (?:water|sea|waters|seas)|crimson|scarlet (?:sea|water)|blood)\b/.test(sceneText) ? "red" : /\b(oily|black water|dark water|slick|tar|tarry)\b/.test(sceneText) ? "oily" : /\b(storm|stormy|rough|gale|tempest|heavy seas)\b/.test(sceneText + " " + scene.weather) ? "storm" : "calm",
@@ -1042,6 +1042,20 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     const bm = m ? (beasts as any)[m[1]] : null;
     return bm ? bm.height * (a.scale / bm.scale) : null;
   };
+  // nobody walks through a wall: a walk that would leave the room ends at it (the shots follow them there, and saw only plaster)
+  if (room) {
+    const hx = room.w / 2 - 0.45, hz = room.d / 2 - 0.45;
+    for (const g of figures) for (const a of g.acts ?? []) if (a.do === "walk_to") [a.tx, a.tz] = [Math.max(-hx, Math.min(hx, a.tx!)), Math.max(-hz, Math.min(hz, a.tz!))];
+  }
+  // nobody stands inside the chimney breast (entrances by the left wall were put there)
+  if (room && (room.fixtures ?? []).includes("hearth")) {
+    const edge = -room.w / 2 + 1.1, inside = (x: number, z: number) => x < edge && Math.abs(z + room.d * 0.1) < 1.4;
+    for (const g of figures) {
+      if (inside(g.x, g.z)) g.x = edge;
+      if (g.walk && inside(g.walk[2], g.walk[3])) g.walk[2] = edge;
+      for (const a of g.acts ?? []) if (a.do === "walk_to" && inside(a.tx!, a.tz!)) a.tx = edge;
+    }
+  }
   const focusPoint = (focus: string, framing: Shot["framing"]): [number, number, number] => {
     const f = focus.toLowerCase();
     const level = framing === "extreme_close" || framing === "close" ? 1.5 : framing === "medium" ? 1.15 : 0.95;
@@ -1096,13 +1110,18 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     const d0 = bigL > 2.5 && framing !== "close" && framing !== "extreme_close" ? Math.max(d00, (bigL * 1.5) / (2 * Math.tan((fr.fov * Math.PI) / 360))) : d00;
     // a medium or wide shot holds everyone who stands together with its subject, not half of them: aim at the middle of the group and stand back far enough
     let dist = d0, lens: number = fr.fov;
-    if (framing !== "close" && framing !== "extreme_close") {
-      // (someone who has walked in by the end of this shot stands where their walk ends)
-      const stands = figures.filter((g) => g.kind !== "creature" && !g.onMachine && (g.enter === undefined ? !g.walk : p1 > g.enter && kind === "interior"))
-        .map((g) => ({ x: g.walk ? g.walk[2] : g.x, z: g.walk ? g.walk[3] : g.z }));
+    // (someone who has walked in by the end of this shot stands where their walk ends)
+    const stands = figures.filter((g) => g.kind !== "creature" && !g.onMachine && (g.enter === undefined ? !g.walk : p1 > g.enter && kind === "interior"))
+      .map((g) => ({ x: g.walk ? g.walk[2] : g.x, z: g.walk ? g.walk[3] : g.z }));
+    const away = (g: { x: number; z: number }) => Math.hypot(g.x - tgt[0], g.z - tgt[2]);
+    const byNear = stands.slice().sort((a, b) => away(a) - away(b));
+    // a thing in a room with people is shown with one of them: a lamp on an empty table tells the reader nothing
+    const lone = kind === "interior" && framing !== "extreme_close" && byNear.length > 0 && away(byNear[0]) > 1.2 && away(byNear[0]) < 4.5;
+    if (lone || (framing !== "close" && framing !== "extreme_close")) {
       // nearest first, and only as many as a room lets the camera hold: a wider spread would push the subject out to the edge
-      const group: { x: number; z: number }[] = [];
-      for (const g of stands.slice().sort((a, b) => Math.hypot(a.x - tgt[0], a.z - tgt[2]) - Math.hypot(b.x - tgt[0], b.z - tgt[2]))) {
+      const group: { x: number; z: number }[] = lone ? [{ x: tgt[0], z: tgt[2] }, byNear[0]] : [];
+      if (lone) tgt[1] = Math.max(tgt[1], 1.1);
+      for (const g of lone ? [] : byNear) {
         const xs = [...group, g].map((q) => q.x), zs = [...group, g].map((q) => q.z);
         if (Math.hypot(g.x - tgt[0], g.z - tgt[2]) < 2.5 && Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) / 2 < 1.15) group.push(g);
       }
@@ -1127,6 +1146,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
       const e = Math.min(0.62, Math.asin(Math.max(-0.9, Math.min(0.9, (camY - tgt[1]) / d)))); // (never straight down on someone: at most about 35 degrees above)
       let p: [number, number, number] = [tgt[0] + Math.sin(a) * Math.cos(e) * d, tgt[1] + Math.sin(e) * d, tgt[2] + Math.cos(a) * Math.cos(e) * d];
       if (room) p = [Math.max(-room.w / 2 + 0.4, Math.min(room.w / 2 - 0.4, p[0])), Math.max(0.35, Math.min(room.h - 0.35, p[1])), Math.max(-room.d / 2 + 0.4, Math.min(room.d / 2 - 0.4, p[2]))];
+      // the hearth sticks out of the left wall: a lens in or beside it sees only stone
+      if (room && (room.fixtures ?? []).includes("hearth") && Math.min(p[2], tgt[2]) + room.d * 0.1 < 1.4) p[0] = Math.max(p[0], -room.w / 2 + 1.2);
       // a lens inside someone's shoulder shows the top of a head: back it off anyone it isn't looking at
       for (const g of figures) {
         if (g.onMachine || Math.hypot(g.x - tgt[0], g.z - tgt[2]) < 0.8) continue;
@@ -1153,7 +1174,21 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     for (const a of assets as any[]) { a.pos = [Math.max(-fx, Math.min(fx, a.pos[0])), a.pos[1], Math.max(-fz, Math.min(fz, a.pos[2]))]; }
     for (const g of figures as any[]) { if (g.onMachine) continue; g.x = Math.max(-fx, Math.min(fx, g.x)); g.z = Math.max(-fz, Math.min(fz, g.z)); }
   }
-  const camShots = opts.shots?.length ? opts.shots.map((x, i) => rigShot(x.shot, x.p0, x.p1, i)) : undefined;
+  /** a shot is aimed at where people are while it plays, not where they started */
+  const asAt = <T,>(t: number, make: () => T): T => {
+    const home = figures.map((g) => [g.x, g.z]);
+    for (const g of figures) {
+      if (g.walk && g.enter !== undefined && kind === "interior" && t > g.enter) [g.x, g.z] = [g.walk[2], g.walk[3]];
+      for (const a of g.acts ?? []) if (a.do === "walk_to" && a.p0 <= t) { // (part way there, if they are still walking)
+        const k = Math.min(1, (t - a.p0) / Math.max(0.001, a.p1 - a.p0));
+        [g.x, g.z] = [g.x + (a.tx! - g.x) * k, g.z + (a.tz! - g.z) * k];
+      }
+    }
+    const out = make();
+    figures.forEach((g, k) => ([g.x, g.z] = home[k]));
+    return out;
+  };
+  const camShots = opts.shots?.length ? opts.shots.map((x, i) => asAt((x.p0 + x.p1) / 2, () => rigShot(x.shot, x.p0, x.p1, i))) : undefined;
 
   const beats = scene.beats.map((b) => {
     const a = b.action.toLowerCase();
@@ -1273,7 +1308,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt157";
+export const RUNTIME_VERSION = "rt161";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
