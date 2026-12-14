@@ -920,7 +920,7 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
   const ground = kind !== "exterior" ? null : lush ? { id: "leafy_grass", tile: 3 } : pickGround(`${locText} ${propText}`, gid, hash(`${scene.id}:ground`));
   // water: the sea, a lake, a shore. The land ends at a shoreline and the water runs on to the horizon.
   const aquatic = figures.filter((g) => g.kind === "creature" && /^(whale|fish|piranha)$/.test(g.creature?.species ?? ""));
-  const wet = aquatic.length > 0 || /\b(sea|seas|ocean|shore|shoreline|beach|waves?|tide|tides|surf|harbou?r|bay|lake|coast|swell|brine|strand|shoal|lagoon|estuary|river|water)\b/.test(sceneText + " " + (scene.weather ?? ""));
+  const wet = aquatic.length > 0 || /\b(sea|seas|ocean|shore|shoreline|beach|waves?|tide|tides|surf|harbou?r|bay|lake|coast|swell|brine|strand|shoal|lagoon|estuary|river|water|waters|the[ _]deep|flood)\b/.test(sceneText.replace(/_/g, " ") + " " + (scene.weather ?? ""));
   const standing = figures.filter((g) => g.kind !== "creature");
   const xs = standing.map((g) => g.x), zs = standing.map((g) => g.z);
   const afloat: Resolved["afloat"] = afloatW ? { w: Math.max(1.9, (xs.length ? Math.max(...xs) - Math.min(...xs) : 0) + 1.3), d: Math.max(2.2, (zs.length ? Math.max(...zs) - Math.min(...zs) : 0) + 1.4), x: xs.length ? (Math.max(...xs) + Math.min(...xs)) / 2 : 0, z: zs.length ? (Math.max(...zs) + Math.min(...zs)) / 2 : 0.3 } : null;
@@ -930,10 +930,14 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     for (const a of assets) if (!/^pkg:beast-/.test(a.id) && a.pos) a.pos = [cl(a.pos[0], afloat.x, hx), a.pos[1], cl(a.pos[2], afloat.z, hz)];
     for (const g of figures) if (g.kind === "creature" && !/^(whale|fish|piranha)$/.test(g.creature?.species ?? "")) { g.x = cl(g.x, afloat.x, hx); g.z = cl(g.z, afloat.z, hz); }
   }
-  const water: Resolved["water"] = kind === "exterior" && (wet || afloatW) && !/\b(rain|raindrop)\b/.test(locText) ? {
-    zEdge: afloatW ? 30 : /\b(lakes?|rivers?|harbou?rs?)\b/.test(sceneText) ? -9 : -6,
+  // before there is any land (the deep, the void, the gathered waters), with nobody and nothing standing, the sea runs right up to the camera
+  const openSea = kind === "exterior" && !figures.length && !assets.length && /\b(the deep|void|firmament|formless|waters)\b/.test(sceneText.replace(/_/g, " ")) && !/\b(shore|beach|land|field|garden|ground|harbou?r|bank|bridge|quay)\b/.test(sceneText.replace(/_/g, " "));
+  const water: Resolved["water"] = kind === "exterior" && (wet || afloatW || openSea) && !/\b(rain|raindrop)\b/.test(locText) ? {
+    zEdge: afloatW || openSea ? 30 : /\b(lakes?|rivers?|harbou?rs?)\b/.test(sceneText) ? -9 : -6,
     mood: /\b(red (?:water|sea|waters|seas)|crimson|scarlet (?:sea|water)|blood)\b/.test(sceneText) ? "red" : /\b(oily|black water|dark water|slick|tar|tarry)\b/.test(sceneText) ? "oily" : /\b(storm|stormy|rough|gale|tempest|heavy seas)\b/.test(sceneText + " " + scene.weather) ? "storm" : "calm",
   } : null;
+  // what stands on land stays on it: nothing grows out of the sea beyond the shore line
+  if (water && !afloatW) for (const a of assets) if (!/^pkg:beast-/.test(a.id) && a.pos[2] < water.zEdge + 0.6) a.pos = [a.pos[0], a.pos[1], water.zEdge + 0.6 + r() * 1.5];
   // whales and fish live in the water: out in the sea, not on the shore
   if (water && fishProps.length && !aquatic.some((g) => g.creature?.species === "fish") && beasts && (beasts as any).fish) {
     const fm = (beasts as any).fish;
@@ -1237,7 +1241,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt152";
+export const RUNTIME_VERSION = "rt154";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {

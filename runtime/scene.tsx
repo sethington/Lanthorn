@@ -1949,7 +1949,7 @@ const PAINTED = ["storybook", "cartoon", "dream", "pixel"].includes(STYLE);
 const toneLight = () => mix(TN.a.grade.lum * (1.3 - 0.7 * TN.a.dark), TN.b.grade.lum * (1.3 - 0.7 * TN.b.dark), TN.k);
 /** a colour of a painted look (its shadows, its mid tones) under the tone the place opens on: night and dread paint darker and cooler, joy warmer */
 function lookTone(h: string): string {
-  const T0 = TONES[0], k = clamp(1.3 - 0.75 * T0.dark, 0.45, 1.15) * (R.sun.startElev < -4 ? 0.55 : 1);
+  const T0 = TONES[0], k = clamp(1.3 - 0.75 * T0.dark, 0.45, 1.15) * (R.sun.startElev < -4 && !R.interior ? 0.55 : 1) /* (a lamp-lit room is not darkened for the night outside) */;
   const c = graded(h, T0.grade, k);
   return c2h(T0.sky ? mixC(c, h2c(T0.sky[R.sun.startElev < -4 ? 1 : 2]).map((v) => v * (R.sun.startElev < -4 ? 1.6 : 1)) as RGB3, 0.4) : c);
 }
