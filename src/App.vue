@@ -887,7 +887,7 @@ function setEl(el: unknown, i: number) {
           </template>
           <Progress v-else big :title="analysis.running ? 'Reading this part of the book' : 'Getting ready to read this part'" :detail="analysisDetail" :value="analysis.running && analysis.total ? analysis.done / analysis.total : undefined" />
         </div>
-        <div v-if="llmScenes.length && (analysis.running || !analysis.ready) && !analysis.error" class="aheadpill"><Progress title="Reading ahead" :detail="analysisDetail" :value="analysis.running && analysis.total ? analysis.done / analysis.total : undefined" /></div>
+        <div v-if="cutRef?.ui.up && llmScenes.length && (analysis.running || !analysis.ready) && !analysis.error" class="aheadpill"><Progress title="Reading ahead" :detail="analysisDetail" :value="analysis.running && analysis.total ? analysis.done / analysis.total : undefined" /></div>
       </div>
 
       <aside v-if="showDetails" class="drawer">
@@ -953,7 +953,7 @@ html, body, #app { height: 100%; margin: 0; background: var(--bg); }
 .booktitle .author { margin: 0 auto !important; font: 15px/1.4 system-ui, sans-serif !important; letter-spacing: 0.22em; text-transform: uppercase; color: #8b8f99; }
 .chapterhead { max-width: 40em; margin: 0 auto 2.2em; font: italic 400 calc(var(--fs) * 1.24)/1.3 "Iowan Old Style", Palatino, Georgia, serif; color: #b8b2a2; }
 .chapterhead span { font-style: normal; font-size: 14px; letter-spacing: 0.2em; color: #6d7280; margin-right: 14px; }
-.crumb { position: fixed; top: 9px; left: 16px; z-index: 20; display: flex; gap: 10px; align-items: baseline; font: 11px ui-monospace, Menlo, monospace; color: #8b8f99; opacity: 0; transform: translateY(-4px); transition: opacity 0.25s, transform 0.25s; pointer-events: none; max-width: calc(100% - 420px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crumb { position: fixed; top: 9px; left: 16px; z-index: 20; display: flex; gap: 10px; align-items: baseline; font: 11px ui-monospace, Menlo, monospace; color: #8b8f99; opacity: 0; transform: translateY(-4px); transition: opacity 0.25s, transform 0.25s; pointer-events: none; max-width: max(0px, calc(100% - 580px)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crumb.show { opacity: 1; transform: none; }
 .chap { display: flow-root; padding-bottom: 16vh; }
 .chapspace { flex: none; }

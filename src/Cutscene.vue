@@ -172,7 +172,8 @@ function prepare(gi: number, full = true): Promise<Prep> {
     if (tones.length) tones[0].p0 = 0;
     // who first appears in a later scene of this place: they come in when the reader reaches that scene
     const cast = g.scenes.filter((i) => props.scenes[i].visual && props.scenes[i] !== rep).flatMap((i) => props.scenes[i].subjects.map((subject) => ({ subject, p0: ((tl.scenes.find((x) => x.index === i)?.t0 ?? g.t0) - g.t0) / span })));
-    const ropts = { pkg: props.pkg, size: SIZE, shots, stage, acting, tones, cast, style: rep.writer?.style ?? props.styleFor?.(rep), place: placeFor(key0), seed: seedFor(key0), roomStyle: styleOf(key0), extra: madeFor(key0), seconds: span };
+    const talkers = [...new Set(props.scenes.flatMap((s) => (s.lines ?? []).filter((l) => l.kind === "dialogue").map((l) => l.speaker)))];
+    const ropts = { talkers, pkg: props.pkg, size: SIZE, shots, stage, acting, tones, cast, style: rep.writer?.style ?? props.styleFor?.(rep), place: placeFor(key0), seed: seedFor(key0), roomStyle: styleOf(key0), extra: madeFor(key0), seconds: span };
     p = (async () => {
       const T0 = performance.now();
       let tLlm = 0;

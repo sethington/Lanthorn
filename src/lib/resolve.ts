@@ -247,6 +247,12 @@ function nearestBird(hex: string): string {
 /** a smaller or larger one of the same model (a pony, a lamb, a calf) */
 const SIZE_OF = (t: string) => (/\b(pony|foal|colt|donkey|mule|ass)\b/.test(t) ? 0.72 : /\b(lamb|lambs|calf|piglet|puppy|pup|kitten|cub)\b/.test(t) ? 0.6 : /\b(huge|giant|great|enormous|vast)\b/.test(t) ? 1.4 : /\b(little|small|tiny|young|baby)\b/.test(t) ? 0.75 : 1);
 const NOT_ANIMAL = /\b(man|woman|boy|girl|mr|mrs|miss|king|queen|lord|lady|sir|captain|doctor|professor|child|children)\b/;
+/** A built creature made k times larger: every part and where it hangs. */
+function grown(rig: Rig, k: number): Rig {
+  const by = (v?: number[]) => v?.map((x) => +(x * k).toFixed(4)) as [number, number, number];
+  return { ...rig, height: rig.height * k, ...(rig.body !== undefined ? { body: rig.body * k } : {}), parts: rig.parts.map((q) => ({ ...q, d: q.d.map((x) => +(x * k).toFixed(4)), p: by(q.p), ...(q.o ? { o: by(q.o) } : {}) })) };
+}
+
 /** An animal character (from its id and the book's description of it), or null when it is a person. Species gives the build; the words give the colours and clothes. */
 export function creatureLook(ref: string, desc: string, rnd: () => number): Creature | null {
   const t = `${ref.replace(/_/g, " ")} ${desc}`.toLowerCase();
@@ -617,7 +623,7 @@ export function takeSeats<T extends { x: number; z: number; yaw: number }>(sitte
   });
 }
 
-export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number; size?: [number, number]; pkg?: PackageAsset[]; shots?: { shot: Shot; p0: number; p1: number }[]; stage?: { cue: Cue; p0: number; p1: number }[]; acting?: { act: Act; p0: number; p1: number }[]; style?: string; place?: "interior" | "exterior"; roomStyle?: string; roomSpec?: RoomR; seconds?: number; extra?: { kind: "prop" | "set"; what: string }[]; /** who first appears in a later scene read in this place, and where in its progress */ cast?: { subject: Scene["subjects"][number]; p0: number }[]; /** the tone of each scene read in this place, by where it starts */ tones?: { p0: number; tone?: Tone; mood: string; kind?: string; weather?: string; /** the hour changes while this scene is read */ turning?: boolean }[]; procs?: Record<string, import("./props").Part[]>; rigs?: Record<string, Rig>; outfits?: Record<string, Outfit>; /** the judge found things placed badly: lay the scene out again differently (0 = as first made) */ seed?: number } = {}): Resolved {
+export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number; size?: [number, number]; pkg?: PackageAsset[]; shots?: { shot: Shot; p0: number; p1: number }[]; stage?: { cue: Cue; p0: number; p1: number }[]; acting?: { act: Act; p0: number; p1: number }[]; style?: string; place?: "interior" | "exterior"; roomStyle?: string; roomSpec?: RoomR; seconds?: number; extra?: { kind: "prop" | "set"; what: string }[]; /** who first appears in a later scene read in this place, and where in its progress */ cast?: { subject: Scene["subjects"][number]; p0: number }[]; /** the tone of each scene read in this place, by where it starts */ tones?: { p0: number; tone?: Tone; mood: string; kind?: string; weather?: string; /** the hour changes while this scene is read */ turning?: boolean }[]; procs?: Record<string, import("./props").Part[]>; rigs?: Record<string, Rig>; outfits?: Record<string, Outfit>; /** the judge found things placed badly: lay the scene out again differently (0 = as first made) */ seed?: number; /** who speaks anywhere in what has been read: an animal among them is a character of the story, not wildlife */ talkers?: string[] } = {}): Resolved {
   const pkg = pkgModels(opts.pkg);
   const loc = bible.locations.find((l) => l.id === scene.location);
   const locText = `${scene.location} ${loc?.desc ?? ""}`;
@@ -684,10 +690,14 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     if (nonPerson) {
       const cr = creatureLook(sj.ref, cdesc, rng(hash(`${sj.ref}:look`))) ?? genericCreature(`${sj.ref} ${cdesc}`);
       const bm = cr.model ? (beasts as any)[cr.model] : null;
-      const rig = bm ? ({ parts: [], gait: "walk", height: Math.max(bm.height, bm.len * 0.55) * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()), body: bm.height * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) } as Rig) /* (framed to fit its length as well as its height) */ : opts.rigs?.[sj.ref] ?? rigFor({ ...cr, ears: cr.ears, species: cr.species });
+      const rig0 = bm ? ({ parts: [], gait: "walk", height: Math.max(bm.height, bm.len * 0.55) * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()), body: bm.height * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) } as Rig) /* (framed to fit its length as well as its height) */ : opts.rigs?.[sj.ref] ?? rigFor({ ...cr, ears: cr.ears, species: cr.species });
+      // an animal that talks and dresses, or talks where there are no people (Mole and Rat, a fable), lives as a person does: draw it near a child's height, so its chairs, doors and the camera fit it
+      const personLike = !!opts.talkers?.includes(sj.ref) && (!!cr.dress || !bible.characters.some((c) => c.kind === "person" && scene.subjects.some((x) => x.ref === c.id)));
+      const grow = personLike && rig0.height < 0.8 ? Math.min(1.35, 0.8 + rig0.height * 0.6) / rig0.height : 1;
+      const rig = grow === 1 ? rig0 : grown(rig0, grow);
       const wings = cr.cls === "bird" ? seaWings(`${sj.ref} ${cdesc}`, bible.locations.find((l) => l.id === scene.location)?.desc ?? "") : 0;
       if (wings) { figures.push({ ref: sj.ref, kind: "creature", creature: { ...cr, wings, body: "#e9e6df" }, rig: { parts: [], gait: "fly", height: 1.2, body: 0.3 } as unknown as Rig, pose: "standing", x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: 1 }); continue; }
-      figures.push({ ref: sj.ref, kind: "creature", creature: bm ? { ...cr, ...({ modelInfo: { name: cr.model, file: `creatures/${cr.model}.glb`, scale: bm.scale * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()), yaw: bm.yaw, idle: bm.idle ?? bm.any, walk: bm.walk ?? bm.idle ?? bm.any, jump: bm.jump } } as any) } : cr, rig, pose: pose === "seated" || pose === "crouch" ? "standing" : pose, x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: Math.max(0.3, Math.min(3, rig.height * 0.6)) });
+      figures.push({ ref: sj.ref, kind: "creature", creature: bm ? { ...cr, ...({ modelInfo: { name: cr.model, file: `creatures/${cr.model}.glb`, scale: bm.scale * SIZE_OF(`${sj.ref} ${cdesc}`.toLowerCase()) * grow, yaw: bm.yaw, idle: bm.idle ?? bm.any, walk: bm.walk ?? bm.idle ?? bm.any, jump: bm.jump } } as any) } : cr, rig, pose: pose === "seated" || pose === "crouch" ? "standing" : pose, x: sx, z: 0.3, yaw: walk ? Math.PI / 2 : 0, onMachine: false, walk, scale: Math.max(0.3, Math.min(3, rig.height * 0.6)) });
       continue;
     }
     // when the description does not say man or woman, the scene's own words for what this person does can (she took, the woman saw)
@@ -1038,7 +1048,7 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     const d0 = bigL > 2.5 && framing !== "close" && framing !== "extreme_close" ? Math.max(d00, (bigL * 1.5) / (2 * Math.tan((fr.fov * Math.PI) / 360))) : d00;
     // alternate the side the camera sits on, so a cut changes the view instead of repeating it
     const az = az0 + (i % 2 === 0 ? -0.3 : 0.55) + (sh.angle === "over_shoulder" ? 0.7 : 0);
-    const camY0 = landscape ? tgt[1] + (sh.angle === "low" ? -0.5 : 0.25) : sh.angle === "low" ? Math.max(0.55, tgt[1] - Math.min(0.45, d0 * 0.17)) : sh.angle === "high" ? Math.max(2.4 * Math.min(1, csc * 1.5), tgt[1] + 1.4 * Math.min(1, csc * 1.5)) : sh.angle === "over_shoulder" ? tgt[1] + 0.15 : Math.max(0.9, Math.min(1.7, tgt[1] + 0.1));
+    const camY0 = landscape ? tgt[1] + (sh.angle === "low" ? -0.5 : 0.25) : sh.angle === "low" ? Math.max(0.55, tgt[1] - Math.min(0.45, d0 * 0.17)) : sh.angle === "high" ? Math.max(2.4 * Math.min(1, csc * 1.5), tgt[1] + 1.4 * Math.min(1, csc * 1.5)) : sh.angle === "over_shoulder" ? tgt[1] + 0.15 : Math.max(0.9 * Math.min(1, csc * 1.3), Math.min(1.7, tgt[1] + 0.1)); // (the lens comes down for small creatures)
     const camY = afloatW && sh.angle !== "low" ? camY0 + (framing === "close" || framing === "extreme_close" ? 0.25 : 0.9) : camY0; // (over a raft the camera rides higher, so the deck and the sea around it show; a close shot of a person stays near their eyes)
     const push = sh.move === "push" ? [1.14, 0.9] : sh.move === "pull" ? [0.88, 1.12] : [1, 1];
     const sweep = sh.move === "orbit" ? 0.5 : sh.move === "drift" ? 0.18 : 0.02;
@@ -1192,7 +1202,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt146";
+export const RUNTIME_VERSION = "rt147";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
