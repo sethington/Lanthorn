@@ -467,7 +467,7 @@ const TERRAIN: [RegExp, string[], number][] = [
   [/\b(mud|muddy|swamp|marsh|bog|fen|mire|quagmire)\b/, ["mud", "swamp"], 3],
   [/\b(rock|rocky|cliff|crag|mountain|mountains|stone|scree|quarry|cave)\b/, ["rock", "stone", "cliff"], 2],
   [/\b(gravel|path|track|trail|stony)\b/, ["gravel", "dirt"], 1],
-  [/\b(forest|wood|woods|woodland|jungle|leaves|undergrowth|copse|grove)\b/, ["forest", "leaves", "ground"], 2],
+  [/\b(forest|wood|woods|woodland|jungle|fallen leaves|dead leaves|undergrowth|copse|grove)\b/, ["forest", "leaves", "ground"], 2],
   [/\b(farm|plough|ploughed|field of|crop|soil|earth|dirt)\b/, ["soil", "dirt", "ground"], 1],
 ];
 function pickGround(text: string, fallback: string, seed: number): { id: string; tile: number } {
@@ -827,7 +827,7 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     const n = hedge ? 24 : kind === "shrub_01" ? 4 : 22;
     for (let i = 0; i < n && assets.length < 48; i++) {
       if (hedge && /\bgap\b/.test(w) && (i >> 1 === 5 || i >> 1 === 6)) continue;
-      const high = hedge ? 1.3 : kind === "shrub_01" ? 0.8 + r() * 0.5 : kind === "celandine_01" ? 0.35 + r() * 0.25 : 0.6 + r() * 0.35;
+      const high = hedge ? 1.3 : kind === "shrub_01" ? 0.8 + r() * 0.5 : height(m) * (kind === "celandine_01" ? 1 + r() * 0.6 : 1 + r() * 0.5); // (flower, grass and fern files: sized directly)
       place(m, hedge ? ((i >> 1) - 5.5) * 0.8 + (i % 2) * 0.4 : (r() - 0.5) * (kind === "shrub_01" ? 12 : 9), hedge ? -6.5 - (i % 2) * 0.55 + (r() - 0.5) * 0.3 : -1 - r() * 6, high, p);
     }
     return true;
@@ -913,7 +913,11 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
 
   // ---- ground / room
   const gid = grey || /storm|hail|rain/.test(scene.weather) ? "brown_mud_leaves_01" : "forrest_ground_01";
-  const ground = kind === "exterior" ? pickGround(`${locText} ${propText}`, gid, hash(`${scene.id}:ground`)) : null;
+  // spring and summer out of doors: green underfoot and things growing, never last year's leaf litter or an empty field
+  const seasonText = `${sceneText} ${scene.mood ?? ""}`.toLowerCase();
+  const lush = kind === "exterior" && !/storm|snow/.test(scene.weather) && /\b(spring|springtime|summer|blossom\w*|budding|buds|bloom\w*|young leaves|meadows?|green|wild ?flowers?|hedgerows?|pasture|lawn)\b/.test(seasonText)
+    && !/\b(autumn|winter|snow\w*|frost\w*|desert|sand\w*|beach|cobble\w*|street|road|rocks?|rocky|cliffs?|cave|mud\w*|marsh|swamp|harvest|barren|bare|dead|withered|burnt|ruins?)\b/.test(seasonText);
+  const ground = kind !== "exterior" ? null : lush ? { id: "leafy_grass", tile: 3 } : pickGround(`${locText} ${propText}`, gid, hash(`${scene.id}:ground`));
   // water: the sea, a lake, a shore. The land ends at a shoreline and the water runs on to the horizon.
   const aquatic = figures.filter((g) => g.kind === "creature" && /^(whale|fish|piranha)$/.test(g.creature?.species ?? ""));
   const wet = aquatic.length > 0 || /\b(sea|seas|ocean|shore|shoreline|beach|waves?|tide|tides|surf|harbou?r|bay|lake|coast|swell|brine|strand|shoal|lagoon|estuary|river|water)\b/.test(sceneText + " " + (scene.weather ?? ""));
@@ -937,6 +941,19 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     for (let k = 0; k < n; k++) assets.push({ id: `pkg:beast-fish-${k}-${hash(fishProps.join(","))%999}`, file: "creatures/fish.glb", pos: [(r() - 0.5) * 16, 0.05, water.zEdge - 2.5 - r() * 7], rotY: fm.yaw + r() * Math.PI * 2, scale: fm.scale * (0.7 + r() * 0.8), label: "fish" } as any);
   }
   aquatic.forEach((g, k) => { if (water) { g.z = water.zEdge - 3 - k * 1.8; g.x = (k - (aquatic.length - 1) / 2) * 3.2; g.yaw = 0.6; } });
+  if (lush && !afloatW) {
+    const flower = MODELS.find((m) => m.id === "celandine_01"), tuft = MODELS.find((m) => m.id === "grass_medium_02");
+    const shore = water ? water.zEdge + 0.8 : -14;
+    // (in loose clumps, clear of where anyone stands)
+    const clear = (x: number, z: number) => !figures.some((g) => Math.hypot(g.x - x, g.z - z) < 1);
+    for (let i = 0; i < 26 && assets.length < 70; i++) {
+      const m = i % 2 ? tuft : flower;
+      const x = (r() - 0.5) * 16, z = Math.max(shore, 3 - r() * 13);
+      if (m && clear(x, z)) place(m, x, z, height(m) * (m === tuft ? 0.7 + r() * 0.4 : 0.9 + r() * 0.5), "growth"); // (sized directly: these files hold low patches and the catalogue's height for them is far too tall)
+    }
+    const tree = assets.some((a) => a.label === "tree") ? null : matchModel("tree", (m) => m.cats.includes("trees") && height(m) > 2.5);
+    if (tree) for (let i = 0; i < 3; i++) place(tree, (i - 1) * 11 + (r() - 0.5) * 4, -15 - r() * 8, 6 + r() * 4, "tree");
+  }
 
   // ---- life: between the acts the book names, everyone keeps moving: changing gestures, glances at the others, short strolls.
   // Each person has their own timeline (seeded by name), shaped by the mood of the scene, so no two move alike.
@@ -1220,7 +1237,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt150";
+export const RUNTIME_VERSION = "rt152";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
