@@ -403,9 +403,15 @@ function Figure({ fig, f, p, leverA = 0 }: { fig: any; f: number; p: number; lev
   let pose: string = fig.pose;
   let from: string = fig.pose;
   let k = 1;
-  let ax = fig.walk ? mix(fig.walk[0], fig.walk[2], p) : fig.x;
-  let az = fig.walk ? mix(fig.walk[1], fig.walk[3], p) : fig.z;
+  // someone who comes in later walks to their mark as they arrive, and then stands there
+  const wp = fig.walk && fig.enter && R.interior ? smooth(fig.enter, fig.enter + 0.15, p) : p;
+  let ax = fig.walk ? mix(fig.walk[0], fig.walk[2], wp) : fig.x;
+  let az = fig.walk ? mix(fig.walk[1], fig.walk[3], wp) : fig.z;
   let yawA: number = fig.yaw;
+  if (fig.walk && fig.enter && R.interior) {
+    yawA = Math.atan2(fig.walk[2] - fig.walk[0], fig.walk[3] - fig.walk[1]);
+    if (wp >= 1) { pose = from = "standing"; yawA = -Math.PI / 2; }
+  }
   let reachR = 0;
   let lever = 0;
   let ges: { k: string; e: number } | null = null; // the action playing now (sing, drink, slam, point, ...), and how strongly

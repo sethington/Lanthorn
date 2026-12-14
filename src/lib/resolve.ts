@@ -172,7 +172,7 @@ export const BUILDINGS: [string, RegExp, number, number][] = [
   ["obelisk", /obelisk|monolith|pillar of stone|standing stone/, 1.0, 12],
   ["cyclopean", /cyclopean|r'lyeh|titan blocks|vast (?:masonry|city)|sunken city|non-euclid/, 1.6, 30],
   ["city", /\bcity\b|skyscraper|skyline|metropolis|towns?\b/, 1.0, 34],
-  ["house", /house|cottage|hut|inn\b|tavern|barn|farm|mill\b|cabin|dwelling|village|building/, 1.0, 14],
+  ["house", /house|cottage|hut|inn\b|tavern|barn|farm|mill\b|cabin|dwelling|village/, 1.0, 14],
 ];
 export const buildingKind = (phrase: string): [string, RegExp, number, number] | undefined => BUILDINGS.find((b) => b[1].test(phrase.toLowerCase()));
 
@@ -743,6 +743,11 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
 
   // ---- entrances: whoever first appears later in the passage waits out of sight, then walks in to their mark when the reader gets there
   for (const q of late) for (const fg of figures.filter((g) => g.ref === q.subject.ref)) fg.enter = Math.min(0.94, Math.max(0.02, q.p0));
+  // indoors there is nowhere to stride off to: whoever walks in comes up beside the one already there and stops
+  for (const fg of figures) {
+    const host = figures.find((g) => g !== fg && !g.walk && !g.onMachine && g.enter === undefined);
+    if (kind === "interior" && fg.enter !== undefined && fg.walk && host) fg.walk = [fg.walk[0], fg.walk[1], host.x + (host.x < 0 ? -1.1 : 1.1), host.z - 0.2]; // (on the far side of them from the middle, where the big things stand)
+  }
 
   // ---- the room is furnished before anyone moves, so the seated are where their walks and glances start from
   const room: RoomR | null = kind === "interior" ? (opts.roomSpec ? { ...opts.roomSpec, wall: opts.roomSpec.floor } : roomFor(`${locText} ${scene.mood ?? ""}`, opts.roomStyle)) : null;
@@ -832,6 +837,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     }
     return true;
   };
+  /** a place out of our own time: no stock cottage belongs in it */
+  const farOff = /\b(futur\w*|sphinx|timescape|ruined palaces|palace of)\b/.test(sceneText.replace(/_/g, " "));
   // anything named that we couldn't place (and isn't part of the hero) is reported, not invented
   const heroish = /\b(time[- ]machine|machine|levers?|quartz|dials?|saddle|traveller|traveler)\b/;
   // on a raft or a small boat in open water: the sea runs right up to the camera and a deck is built under the people (never a lawn beside the sea)
@@ -869,7 +876,8 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     // hedges, flowers and reeds are grown from the plant models, never built from shapes (which came out as cottages)
     if (!room && plant(p)) continue;
     const pm = matchPkg(p, pkg.models);
-    const bk = !pm && kind === "exterior" ? buildingKind(p) : undefined;
+    const bk0 = !pm && kind === "exterior" ? buildingKind(p) : undefined;
+    const bk = bk0?.[0] === "house" && farOff ? undefined : bk0;
     if (bk && assets.length < 30 && !assets.some((a) => a.id === `bld:${bk[0]}`)) {
       // no model for it: the runtime builds it
       assets.push({ id: `bld:${bk[0]}`, file: "", pos: [(r() - 0.5) * 22, 0, -bk[3] - r() * 8], rotY: (r() - 0.5) * 1.2, scale: bk[2] * (0.9 + r() * 0.3), label: p });
@@ -896,6 +904,7 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
   // the place itself is a building (an inn, a church, a castle...) when the scene is outdoors at it and no prop already stands for it
   if (kind === "exterior" && !assets.some((a) => a.id.startsWith("bld:"))) {
     let bk = buildingKind(locText);
+    if (bk?.[0] === "house" && farOff) bk = undefined;
     // the model designs the structures of this place for its period and setting; a plain house until it has (never a modern skyline unless the text says so)
     if (bk && bk[0] !== "pyramid" && bk[0] !== "obelisk" && bk[0] !== "cyclopean") {
       const phrase = `set: ${locText.replace(/\s+/g, " ").slice(0, 160)}`;
@@ -1085,6 +1094,29 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     // a long animal (a whale) is kept whole in the picture: far enough back that its length fits, whatever the framing
     const bigL = figures.length && figures.every((g) => g.kind === "creature") ? Math.max(...figures.map((g) => (g.rig?.height ?? 0) / 0.55)) : 0;
     const d0 = bigL > 2.5 && framing !== "close" && framing !== "extreme_close" ? Math.max(d00, (bigL * 1.5) / (2 * Math.tan((fr.fov * Math.PI) / 360))) : d00;
+    // a medium or wide shot holds everyone who stands together with its subject, not half of them: aim at the middle of the group and stand back far enough
+    let dist = d0, lens: number = fr.fov;
+    if (framing !== "close" && framing !== "extreme_close") {
+      // (someone who has walked in by the end of this shot stands where their walk ends)
+      const stands = figures.filter((g) => g.kind !== "creature" && !g.onMachine && (g.enter === undefined ? !g.walk : p1 > g.enter && kind === "interior"))
+        .map((g) => ({ x: g.walk ? g.walk[2] : g.x, z: g.walk ? g.walk[3] : g.z }));
+      // nearest first, and only as many as a room lets the camera hold: a wider spread would push the subject out to the edge
+      const group: { x: number; z: number }[] = [];
+      for (const g of stands.slice().sort((a, b) => Math.hypot(a.x - tgt[0], a.z - tgt[2]) - Math.hypot(b.x - tgt[0], b.z - tgt[2]))) {
+        const xs = [...group, g].map((q) => q.x), zs = [...group, g].map((q) => q.z);
+        if (Math.hypot(g.x - tgt[0], g.z - tgt[2]) < 2.5 && Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) / 2 < 1.15) group.push(g);
+      }
+      if (group.length >= 2) {
+        const xs = group.map((g) => g.x), zs = group.map((g) => g.z);
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+        const half = Math.max(...group.map((g) => Math.hypot(g.x - cx, g.z - cz))) + 0.35;
+        const aspect = opts.size ? opts.size[0] / opts.size[1] : 0.83;
+        tgt[0] = cx; tgt[2] = cz;
+        const cap = kind === "interior" ? 5.2 : 45;
+        dist = Math.max(d0, Math.min(cap, half / (Math.tan((fr.fov * Math.PI) / 360) * aspect)));
+        lens = Math.min(60, Math.max(fr.fov, (2 * Math.atan(half / (dist * aspect)) * 180) / Math.PI)); // (a room too small to step back in gets a wider lens)
+      }
+    }
     // alternate the side the camera sits on, so a cut changes the view instead of repeating it
     const az = az0 + (i % 2 === 0 ? -0.3 : 0.55) + (sh.angle === "over_shoulder" ? 0.7 : 0);
     const camY0 = landscape ? tgt[1] + (sh.angle === "low" ? -0.5 : 0.25) : sh.angle === "low" ? Math.max(0.55, tgt[1] - Math.min(0.45, d0 * 0.17)) : sh.angle === "high" ? Math.max(2.4 * Math.min(1, csc * 1.5), tgt[1] + 1.4 * Math.min(1, csc * 1.5)) : sh.angle === "over_shoulder" ? tgt[1] + 0.15 : Math.max(0.9 * Math.min(1, csc * 1.3), Math.min(1.7, tgt[1] + 0.1)); // (the lens comes down for small creatures)
@@ -1106,11 +1138,11 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     const panX = sh.move === "pan" ? 0.9 : 0;
     return {
       p0, p1,
-      from: place2(az - sweep, d0 * push[0]),
-      to: place2(az + sweep, d0 * push[1]),
+      from: place2(az - sweep, dist * push[0]),
+      to: place2(az + sweep, dist * push[1]),
       lookFrom: [tgt[0] - panX, tgt[1], tgt[2]],
       lookTo: [tgt[0] + panX, tgt[1], tgt[2]],
-      fov: fr.fov,
+      fov: lens,
       fstop: fr.fstop,
       into: sh.into,
     };
@@ -1241,7 +1273,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt154";
+export const RUNTIME_VERSION = "rt157";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
