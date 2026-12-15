@@ -816,6 +816,10 @@ function gotoLine(line: number) {
   view.dispatch({ selection: { anchor: ln.from }, effects: EditorView.scrollIntoView(ln.from, { y: "start", yMargin: 40 }) });
   view.focus();
 }
+/** A card's flags, less "last of …" for anyone who turns up again in a later chapter. */
+function flagsOf(ri: number, c: Card) {
+  return c.flags.filter((f) => !f.who || !strip.rows.slice(ri + 1).some((r) => r.cards.some((k) => k.who.includes(f.who!))));
+}
 const lanePts = (cards: Card[], k: "energy" | "dark") => cards.map((c, i) => `${i * 178 + 86},${(19 - c[k] * 16).toFixed(1)}`).join(" ");
 /** The people of a chapter who appear most (four at most), each with a row under the cards. */
 function castOf(r: ChapterCards): string[] {
@@ -1106,14 +1110,14 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
           <strong>{{ r.title }}</strong>
           <span>{{ r.words.toLocaleString() }} words<template v-if="r.cards.length"> · {{ r.cards.length }} {{ r.cards.length === 1 ? "scene" : "scenes" }}</template></span>
         </button>
-        <button v-for="(c, ci) in r.cards" :key="ci" class="card" :class="{ on: activeCard === `${ri}:${ci}`, plain: !c.visual || r.stale }" :title="[c.gist, ...c.flags.map((f) => '⚑ ' + f.tip)].join('\n')" @click="gotoLine(stripPlaces[ri]?.lines[ci] ?? 1)">
+        <button v-for="(c, ci) in r.cards" :key="ci" class="card" :class="{ on: activeCard === `${ri}:${ci}`, plain: !c.visual || r.stale }" :title="[c.gist, ...flagsOf(ri, c).map((f) => '⚑ ' + f.tip)].join('\n')" @click="gotoLine(stripPlaces[ri]?.lines[ci] ?? 1)">
           <i class="band" :style="{ background: bandOf(c) }" />
           <b>{{ c.n }}. {{ c.place }}</b>
           <span class="meta">{{ c.interior ? "indoors" : "outdoors" }} · {{ c.time }}<template v-if="c.weather && c.weather !== 'clear' && !c.interior"> · {{ c.weather }}</template></span>
           <span class="mood">{{ c.mood }}</span>
           <span v-if="c.who.length" class="who">{{ c.who.join(", ") }}</span>
           <span class="gist">{{ c.gist }}</span>
-          <span v-if="c.flags.length && !r.stale" class="flag">⚑ {{ c.flags.map((f) => f.label).join(" · ") }}</span>
+          <span v-if="flagsOf(ri, c).length && !r.stale" class="flag">⚑ {{ flagsOf(ri, c).map((f) => f.label).join(" · ") }}</span>
           <span class="count">{{ c.words.toLocaleString() }} words<template v-if="c.talk >= 0.15"> · {{ Math.round(c.talk * 100) }}% speech</template></span>
         </button>
         <div v-if="r.state !== 'done'" class="card ask">
@@ -1294,6 +1298,13 @@ button:disabled { opacity: 0.5; cursor: default; }
 .strip .card.ask { justify-content: center; gap: 8px; padding-top: 7px; border-style: dashed; }
 .strip .card.ask button { align-self: flex-start; padding: 4px 10px; border-radius: 5px; background: #26324a; color: #cfe0ff; font-weight: 600; }
 .strip .card.ask button:hover { background: #30406100; background: #2f3f5e; }
+/* a short window: the cards lose their line of what happens, so the text keeps most of the height */
+@media (max-height: 760px) {
+  .strip { padding: 6px 14px 7px; }
+  .strip .srow, .strip .card { height: 98px; }
+  .strip .card .gist { display: none; }
+  .strip .card .count { margin-top: auto; }
+}
 .strip .lanes { display: flex; flex-direction: column; gap: 3px; }
 .strip .lanes.plain { opacity: .6; }
 .strip .lane { display: flex; gap: 6px; align-items: center; height: 9px; }

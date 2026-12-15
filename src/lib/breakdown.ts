@@ -31,7 +31,7 @@ export type Card = {
   energy: number;
   dark: number;
   /** things a writer may want to look at here (worked out from the cards, no model call): a short label and a sentence saying why */
-  flags: { label: string; tip: string }[];
+  flags: { label: string; tip: string; /** set on "last of …": the flag is dropped if this person is in a later chapter */ who?: string }[];
 };
 export type ChapterCards = { idx: number; title: string; key: string; nsent: number; words: number; state: "none" | "done" | "running" | "error"; done: number; total: number; err: string; cards: Card[]; /** the cards are from before the chapter was last edited */ stale?: boolean };
 
@@ -65,7 +65,7 @@ export function flagCards(cards: Card[]): void {
   cards.forEach((c, i) => c.who.forEach((w) => seen.set(w, [...(seen.get(w) ?? []), i])));
   for (const [w, at] of seen) {
     const last = at[at.length - 1], after = cards.length - 1 - last;
-    if (at.length >= 2 && after >= 3) cards[last].flags.push({ label: `last of ${w}`, tip: `${w} is in ${at.length} scenes up to here and in none of the ${after} after it in this chapter.` });
+    if (at.length >= 2 && after >= 3) cards[last].flags.push({ label: `last of ${w}`, tip: `${w} is in ${at.length} scenes up to here and in none of the ${after} after it in this chapter, nor in any later chapter broken down so far.`, who: w });
   }
 }
 
