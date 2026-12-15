@@ -27,6 +27,9 @@ export type Card = {
   /** colours for the card's band (the scene's sky or room) */
   band: string[];
   visual: boolean;
+  /** how restless and how dark the passage feels, 0..1 (the reader's tone): the chapter's mood line is drawn from these */
+  energy: number;
+  dark: number;
 };
 export type ChapterCards = { idx: number; title: string; key: string; nsent: number; words: number; state: "none" | "done" | "running" | "error"; done: number; total: number; err: string; cards: Card[]; /** the cards are from before the chapter was last edited */ stale?: boolean };
 
@@ -54,6 +57,8 @@ function cardsOf(scenes: Scene[], sents: Sentence[]): Card[] {
       talk: mine.length ? spoken.size / mine.length : 0,
       band,
       visual: s.visual,
+      energy: Math.max(0, Math.min(1, s.tone?.energy ?? 0.3)),
+      dark: Math.max(0, Math.min(1, s.tone?.dark ?? (s.interior ? 0.5 : 0.2))),
     };
   });
 }

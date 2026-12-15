@@ -816,6 +816,13 @@ function gotoLine(line: number) {
   view.dispatch({ selection: { anchor: ln.from }, effects: EditorView.scrollIntoView(ln.from, { y: "start", yMargin: 40 }) });
   view.focus();
 }
+const lanePts = (cards: Card[], k: "energy" | "dark") => cards.map((c, i) => `${i * 178 + 86},${(19 - c[k] * 16).toFixed(1)}`).join(" ");
+/** The people of a chapter who appear most (four at most), each with a row under the cards. */
+function castOf(r: ChapterCards): string[] {
+  const n = new Map<string, number>();
+  for (const c of r.cards) for (const w of c.who) n.set(w, (n.get(w) ?? 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);
+}
 const bandOf = (c: Card) => `linear-gradient(90deg, ${c.band.join(", ")})`;
 const focus = ref(false);
 function toggleFocus() { focus.value = !focus.value; if (focus.value) { if (mode.value !== "edit") setMode("edit"); hp.open = false; } nextTick(() => { view?.requestMeasure(); view?.focus(); }); }
@@ -1094,6 +1101,7 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
     <section v-if="strip.open" class="strip" aria-label="Scenes">
       <p v-if="!strip.rows.length" class="none">Write a few paragraphs and the chapters appear here.</p>
       <div v-for="(r, ri) in strip.rows" :key="r.key + ri" class="sgroup">
+        <div class="srow">
         <button class="chead" :title="`Go to ${r.title}`" @click="gotoLine(stripPlaces[ri]?.start ?? 1)">
           <strong>{{ r.title }}</strong>
           <span>{{ r.words.toLocaleString() }} words<template v-if="r.cards.length"> · {{ r.cards.length }} {{ r.cards.length === 1 ? "scene" : "scenes" }}</template></span>
@@ -1115,6 +1123,22 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
             <span v-else class="meta">{{ r.cards.length ? "Changed since it was broken down." : "Not broken down yet." }}</span>
             <button @click="breakDown(r)">{{ r.cards.length ? "Refresh" : "Break down" }}{{ r.total > 1 ? ` (${r.total} parts)` : "" }}</button>
           </template>
+        </div>
+        </div>
+        <!-- under the cards, in step with them: how the chapter's mood runs, and where each of its people appears -->
+        <div v-if="r.cards.length > 1" class="lanes" :class="{ plain: r.stale }">
+          <div class="lane mood" title="How the chapter feels from scene to scene: gold is how restless it is, blue how dark">
+            <span>mood</span>
+            <svg :width="r.cards.length * 178 - 6" height="22" :viewBox="`0 0 ${r.cards.length * 178 - 6} 22`">
+              <polyline :points="lanePts(r.cards, 'dark')" class="dark" />
+              <polyline :points="lanePts(r.cards, 'energy')" class="energy" />
+              <circle v-for="(c, ci) in r.cards" :key="ci" :cx="ci * 178 + 86" :cy="19 - c.energy * 16" r="2.2" class="energy" />
+            </svg>
+          </div>
+          <div v-for="w in castOf(r)" :key="w" class="lane who" :title="`Where ${w} appears`">
+            <span>{{ w }}</span>
+            <i v-for="(c, ci) in r.cards" :key="ci" :class="{ in: c.who.includes(w) }" @click="gotoLine(stripPlaces[ri]?.lines[ci] ?? 1)" />
+          </div>
         </div>
       </div>
     </section>
@@ -1244,10 +1268,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .ed.focus .pane :deep(.cm-gutters) { display: none; }
 .ed.focus .pane :deep(.cm-activeLine) { background: transparent; }
 .foot { min-width: 0; }
-.strip > .sgroup { height: 124px; }
+.strip .srow { display: flex; gap: 6px; align-items: stretch; height: 124px; }
 .strip { display: flex; gap: 14px; overflow-x: auto; overflow-y: hidden; padding: 8px 14px 10px; border-top: 1px solid #1f232a; background: #0f1216; scroll-snap-type: x proximity; }
 .strip .none { margin: 6px 2px; color: #6d7280; font-size: 12px; }
-.strip .sgroup { display: flex; gap: 6px; align-items: stretch; flex: none; padding-right: 14px; border-right: 1px solid #1f232a; }
+.strip .sgroup { display: flex; flex-direction: column; gap: 5px; flex: none; padding-right: 14px; border-right: 1px solid #1f232a; }
 .strip .sgroup:last-child { border-right: 0; }
 .strip button { all: unset; cursor: pointer; box-sizing: border-box; }
 .strip .chead { width: 108px; flex: none; display: flex; flex-direction: column; gap: 4px; justify-content: center; padding: 4px 6px; color: #aab0bd; border-radius: 6px; scroll-snap-align: start; }
@@ -1268,6 +1292,19 @@ button:disabled { opacity: 0.5; cursor: default; }
 .strip .card.ask { justify-content: center; gap: 8px; padding-top: 7px; border-style: dashed; }
 .strip .card.ask button { align-self: flex-start; padding: 4px 10px; border-radius: 5px; background: #26324a; color: #cfe0ff; font-weight: 600; }
 .strip .card.ask button:hover { background: #30406100; background: #2f3f5e; }
+.strip .lanes { display: flex; flex-direction: column; gap: 3px; }
+.strip .lanes.plain { opacity: .6; }
+.strip .lane { display: flex; gap: 6px; align-items: center; height: 9px; }
+.strip .lane.mood { height: 22px; }
+.strip .lane > span { width: 108px; flex: none; box-sizing: border-box; padding: 0 6px; font-size: 10.5px; color: #6d7280; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+.strip .lane svg { flex: none; display: block; background: #12161c; border-radius: 4px; }
+.strip .lane polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.strip .lane .energy { stroke: #e8c870; fill: #e8c870; }
+.strip .lane polyline.energy { fill: none; }
+.strip .lane polyline.dark { stroke: #5b7fd0; stroke-dasharray: 3 3; }
+.strip .lane.who i { width: 172px; height: 5px; flex: none; border-radius: 3px; background: #171b22; cursor: pointer; }
+.strip .lane.who i.in { background: #9ec4ff; }
+.strip .lane.who i:hover { outline: 1px solid #3a4352; }
 .strip .card .err { color: #e8a070; overflow: hidden; }
 .status { display: flex; gap: 16px; align-items: center; padding: 5px 16px; border-top: 1px solid #1f232a; color: #6d7280; font-size: 11.5px; background: #12151a; }
 .rwpanel { position: absolute; z-index: 6; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); background: #171a21; border: 1px solid #3a3f4a; border-radius: 14px; padding: 12px 14px 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); display: grid; gap: 10px; max-height: 70%; overflow: auto; }
