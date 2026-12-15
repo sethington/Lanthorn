@@ -18,6 +18,7 @@ import { IMAGE_EXTS, STORE_PREFIX, blobUrl, loadImage } from "./lib/images";
 import { api } from "./lib/api";
 import type { Book } from "./lib/book";
 import { baseName, docToBook, fileDocId, markdownOfBook, md, newDocId, parseDoc, plainOf, stripDirectives } from "./lib/markdown";
+import { type Card, type ChapterCards, breakdownCached, breakdownChapter, findCard } from "./lib/breakdown";
 import { type Doc, type Suggestion, helpWith, loadCorpus, recordTaste, recall, loadDismissed, saveDismissed, voice, voiceLine } from "./lib/helper";
 import { fmtTokens, tokensOf, usage, useBook } from "./lib/usage";
 import ExportPdf from "./ExportPdf.vue";
@@ -762,6 +763,60 @@ function gotoHead(h: Head) {
   view.focus();
   if (mode.value === "split") previewEl.value?.querySelectorAll("h1,h2,h3,h4,h5,h6")[h.n]?.scrollIntoView({ block: "start" });
 }
+// ---- the scene strip: each chapter as a row of scene cards (place, time, mood, who is there), from the same analysis the reader uses
+const strip = reactive({ open: localStorage.getItem("lanthorn:strip") === "1", rows: [] as ChapterCards[], gen: 0 });
+let stripTimer = 0;
+async function refreshStrip() {
+  if (!strip.open) return;
+  const gen = ++strip.gen;
+  const rows = await breakdownCached(text.value, id.value);
+  if (gen !== strip.gen) return;
+  // a chapter being broken down right now keeps its row (it is filling in as the model answers)
+  strip.rows = rows.map((r) => strip.rows.find((o) => o.key === r.key && o.state === "running") ?? r);
+}
+function toggleStrip() {
+  strip.open = !strip.open;
+  try { localStorage.setItem("lanthorn:strip", strip.open ? "1" : "0"); } catch { /* optional */ }
+  if (strip.open) refreshStrip();
+  nextTick(() => view?.requestMeasure());
+}
+watch(text, () => { if (!strip.open) return; window.clearTimeout(stripTimer); stripTimer = window.setTimeout(refreshStrip, 1500); });
+onBeforeUnmount(() => { window.clearTimeout(stripTimer); strip.gen++; });
+async function breakDown(row: ChapterCards) {
+  if (row.state === "running") return;
+  await saveNow();
+  const live = () => strip.rows.includes(row);
+  await breakdownChapter(text.value, id.value, row, live);
+}
+/** Where each chapter and card starts in the source (a line number), found by its heading and its first words. */
+const stripPlaces = computed(() => {
+  const src = text.value;
+  const heads = headings.value.filter((h) => h.level <= 2);
+  const lineAt = (off: number) => src.slice(0, off).split("\n").length;
+  return strip.rows.map((r) => {
+    const h = heads.find((x) => x.text.trim() === r.title.trim());
+    let from = h ? src.split("\n").slice(0, h.line - 1).join("\n").length : 0;
+    const start = lineAt(from);
+    const top = from;
+    let lastLine = start;
+    // (each card is looked for after the one before; one not found there is looked for from the chapter's start, and failing that sits with the card before it)
+    const lines = r.cards.map((c) => { let at = findCard(src, c, from); if (at < 0) at = findCard(src, c, top); else from = at + 1; if (at >= 0) lastLine = lineAt(at); return lastLine; });
+    return { start, lines };
+  });
+});
+const activeCard = computed(() => {
+  let best = "";
+  strip.rows.forEach((_r, ri) => stripPlaces.value[ri]?.lines.forEach((ln, ci) => { if (ln <= cursor.line) best = `${ri}:${ci}`; }));
+  return best;
+});
+function gotoLine(line: number) {
+  if (!view) return;
+  if (mode.value === "preview") setMode("split");
+  const ln = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+  view.dispatch({ selection: { anchor: ln.from }, effects: EditorView.scrollIntoView(ln.from, { y: "start", yMargin: 40 }) });
+  view.focus();
+}
+const bandOf = (c: Card) => `linear-gradient(90deg, ${c.band.join(", ")})`;
 const focus = ref(false);
 function toggleFocus() { focus.value = !focus.value; if (focus.value) { if (mode.value !== "edit") setMode("edit"); hp.open = false; } nextTick(() => { view?.requestMeasure(); view?.focus(); }); }
 const goalKey = () => `lanthorn:goal:${id.value}`;
@@ -914,6 +969,7 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
       <button title="Find and replace (⌘F)" @click="cmds.find()">Find</button>
       <button title="Line numbers" :class="{ on: showLines }" @click="toggleLines">#</button>
       <button title="Outline of the headings" :class="{ on: outlineOpen }" @click="toggleOutline">☰ Outline</button>
+      <button title="Scenes: each chapter as a row of scene cards (place, time, mood, who is there)" :class="{ on: strip.open }" @click="toggleStrip">▤ Scenes</button>
       <button title="Focus: just the text (Esc leaves)" @click="toggleFocus">◐ Focus</button>
       <span class="grow" />
       <button class="helper" :class="{ on: hp.open }" title="The writing helper: links, references and tone, from this document and your other writing" @click="toggleHelper">✎ Helper</button>
@@ -1034,6 +1090,34 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
       </div>
     </div>
     <ExportPdf v-if="showPdf" :text="text" :title="title" :dir="docDir" @close="showPdf = false" />
+    <div class="foot">
+    <section v-if="strip.open" class="strip" aria-label="Scenes">
+      <p v-if="!strip.rows.length" class="none">Write a few paragraphs and the chapters appear here.</p>
+      <div v-for="(r, ri) in strip.rows" :key="r.key + ri" class="sgroup">
+        <button class="chead" :title="`Go to ${r.title}`" @click="gotoLine(stripPlaces[ri]?.start ?? 1)">
+          <strong>{{ r.title }}</strong>
+          <span>{{ r.words.toLocaleString() }} words<template v-if="r.cards.length"> · {{ r.cards.length }} {{ r.cards.length === 1 ? "scene" : "scenes" }}</template></span>
+        </button>
+        <button v-for="(c, ci) in r.cards" :key="ci" class="card" :class="{ on: activeCard === `${ri}:${ci}`, plain: !c.visual || r.stale }" :title="c.gist" @click="gotoLine(stripPlaces[ri]?.lines[ci] ?? 1)">
+          <i class="band" :style="{ background: bandOf(c) }" />
+          <b>{{ c.n }}. {{ c.place }}</b>
+          <span class="meta">{{ c.interior ? "indoors" : "outdoors" }} · {{ c.time }}<template v-if="c.weather && c.weather !== 'clear' && !c.interior"> · {{ c.weather }}</template></span>
+          <span class="mood">{{ c.mood }}</span>
+          <span v-if="c.who.length" class="who">{{ c.who.join(", ") }}</span>
+          <span class="gist">{{ c.gist }}</span>
+          <span class="count">{{ c.words.toLocaleString() }} words<template v-if="c.talk >= 0.15"> · {{ Math.round(c.talk * 100) }}% speech</template></span>
+        </button>
+        <div v-if="r.state !== 'done'" class="card ask">
+          <template v-if="r.state === 'running'"><b>Reading…</b><span class="meta">part {{ Math.min(r.done + 1, r.total) }} of {{ r.total }}</span></template>
+          <template v-else-if="r.nsent < 3"><span class="meta">Too short to break down yet.</span></template>
+          <template v-else>
+            <span v-if="r.state === 'error'" class="err">{{ r.err.slice(0, 120) }}</span>
+            <span v-else class="meta">{{ r.cards.length ? "Changed since it was broken down." : "Not broken down yet." }}</span>
+            <button @click="breakDown(r)">{{ r.cards.length ? "Refresh" : "Break down" }}{{ r.total > 1 ? ` (${r.total} parts)` : "" }}</button>
+          </template>
+        </div>
+      </div>
+    </section>
     <footer class="status">
       <span>{{ words.toLocaleString() }} {{ words === 1 ? "word" : "words" }}</span>
       <span>{{ text.length.toLocaleString() }} characters</span>
@@ -1047,11 +1131,14 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
       <span v-if="cursor.sel">{{ cursor.sel }} selected</span>
       <span>Ln {{ cursor.line }}, Col {{ cursor.col }}</span>
     </footer>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.ed { position: fixed; inset: 0; z-index: 1; background: var(--bg); color: var(--ink); display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; font: 13px system-ui, sans-serif; }
+.ed { position: fixed; inset: 0; z-index: 1; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; font: 13px system-ui, sans-serif; }
+.ed > * { flex: none; }
+.ed > .body { flex: 1 1 0; }
 .top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 38px 16px 8px; border-bottom: 1px solid #1f232a; }
 .name { display: grid; gap: 1px; min-width: 0; flex: 1 1 200px; }
 .name strong { font: 600 15px system-ui, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1152,11 +1239,36 @@ button:disabled { opacity: 0.5; cursor: default; }
 .gbar { width: 60px; height: 4px; border-radius: 2px; background: #232830; display: inline-block; overflow: hidden; }
 .gbar b { display: block; height: 100%; background: #7aa2f7; }
 .gbar b.met { background: #6fcf97; }
-.ed.focus { grid-template-rows: minmax(0, 1fr); }
-.ed.focus > .top, .ed.focus > .tools, .ed.focus > .status, .ed.focus > .banner { display: none; }
+.ed.focus > .top, .ed.focus > .tools, .ed.focus > .foot, .ed.focus > .banner { display: none; }
 .ed.focus .pane :deep(.cm-content) { max-width: 44em; margin: 0 auto; padding: 8vh 24px; }
 .ed.focus .pane :deep(.cm-gutters) { display: none; }
 .ed.focus .pane :deep(.cm-activeLine) { background: transparent; }
+.foot { min-width: 0; }
+.strip > .sgroup { height: 124px; }
+.strip { display: flex; gap: 14px; overflow-x: auto; overflow-y: hidden; padding: 8px 14px 10px; border-top: 1px solid #1f232a; background: #0f1216; scroll-snap-type: x proximity; }
+.strip .none { margin: 6px 2px; color: #6d7280; font-size: 12px; }
+.strip .sgroup { display: flex; gap: 6px; align-items: stretch; flex: none; padding-right: 14px; border-right: 1px solid #1f232a; }
+.strip .sgroup:last-child { border-right: 0; }
+.strip button { all: unset; cursor: pointer; box-sizing: border-box; }
+.strip .chead { width: 108px; flex: none; display: flex; flex-direction: column; gap: 4px; justify-content: center; padding: 4px 6px; color: #aab0bd; border-radius: 6px; scroll-snap-align: start; }
+.strip .chead:hover { background: #161a21; color: #e6e8ee; }
+.strip .chead strong { font-size: 12.5px; color: #e6e8ee; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.strip .chead span { font-size: 11px; color: #6d7280; }
+.strip .card { width: 172px; height: 124px; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 0 9px 7px; background: #151920; border: 1px solid #232832; border-radius: 7px; overflow: hidden; font-size: 11.5px; color: #aab0bd; }
+.strip button.card:hover { border-color: #3a4352; background: #181d25; }
+.strip .card.on { border-color: #7aa2f7; }
+.strip .card.plain { opacity: .75; }
+.strip .card .band { display: block; height: 5px; margin: 0 -9px 5px; flex: none; }
+.strip .card b { color: #e6e8ee; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+.strip .card .meta { color: #7d8492; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .card .mood { color: #e8c870; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip .card .who { color: #9ec4ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+.strip .card .gist { flex: 1; min-height: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+.strip .card .count { color: #6d7280; font-size: 11px; }
+.strip .card.ask { justify-content: center; gap: 8px; padding-top: 7px; border-style: dashed; }
+.strip .card.ask button { align-self: flex-start; padding: 4px 10px; border-radius: 5px; background: #26324a; color: #cfe0ff; font-weight: 600; }
+.strip .card.ask button:hover { background: #30406100; background: #2f3f5e; }
+.strip .card .err { color: #e8a070; overflow: hidden; }
 .status { display: flex; gap: 16px; align-items: center; padding: 5px 16px; border-top: 1px solid #1f232a; color: #6d7280; font-size: 11.5px; background: #12151a; }
 .rwpanel { position: absolute; z-index: 6; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); background: #171a21; border: 1px solid #3a3f4a; border-radius: 14px; padding: 12px 14px 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); display: grid; gap: 10px; max-height: 70%; overflow: auto; }
 .rwhead { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
