@@ -1163,7 +1163,7 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
 <style scoped>
 .ed { position: fixed; inset: 0; z-index: 1; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; font: 13px system-ui, sans-serif; }
 .ed > * { flex: none; }
-.ed > .body { flex: 1 1 0; }
+.ed > .body { flex: 1 1 0; overflow: hidden; }
 .top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 38px 16px 8px; border-bottom: 1px solid #1f232a; }
 .name { display: grid; gap: 1px; min-width: 0; flex: 1 1 200px; }
 .name strong { font: 600 15px system-ui, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1195,7 +1195,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .tools .rewrite { background: #2a2515; color: #e8c870; border-color: #5a4a22; }
 .tools .rewrite:hover { background: #352e18; }
 .grow { flex: 1; }
-.body { position: relative; display: grid; min-height: 0; grid-template-columns: 1fr; }
+.body { position: relative; display: grid; min-height: 0; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
 .body.split { grid-template-columns: 1fr 1fr; }
 .pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid #1f232a; }
 .body:not(.split) .pane { border-right: 0; }
@@ -1268,7 +1268,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .ed.focus .pane :deep(.cm-content) { max-width: 44em; margin: 0 auto; padding: 8vh 24px; }
 .ed.focus .pane :deep(.cm-gutters) { display: none; }
 .ed.focus .pane :deep(.cm-activeLine) { background: transparent; }
-.foot { min-width: 0; }
+.foot { min-width: 0; position: relative; z-index: 2; background: var(--bg); }
 .strip .srow { display: flex; gap: 6px; align-items: stretch; height: 138px; }
 .strip { display: flex; gap: 14px; overflow-x: auto; overflow-y: hidden; padding: 8px 14px 10px; border-top: 1px solid #1f232a; background: #0f1216; scroll-snap-type: x proximity; }
 .strip .none { margin: 6px 2px; color: #6d7280; font-size: 12px; }

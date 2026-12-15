@@ -83,7 +83,7 @@ function cardsRaw(scenes: Scene[], sents: Sentence[]): Card[] {
     const band = s.tone?.sky?.slice(0, 3) ?? (s.tone?.room ? [s.tone.room[0], s.tone.room[1]] : s.interior ? ["#2a2418", "#c9a05c"] : ["#275390", "#79a9d8", "#f0cc97"]);
     return {
       n: n + 1,
-      find: first.slice(0, 60),
+      find: mine.slice(0, 3).map((x) => x.text.trim()).join(" ").slice(0, 80), // (more than the first sentence: it may be one word, “Well!”)
       place: nice(s.location),
       interior: s.interior,
       time: s.time.start === s.time.end ? s.time.start : `${s.time.start} → ${s.time.end}`,
@@ -193,7 +193,7 @@ export function findCard(src: string, card: Card, from = 0): number {
   // by its words alone: the reader's text has had its quotes and dashes set as type, which the source has not
   const words = card.find.match(/[A-Za-z0-9]+/g) ?? [];
   for (const n of [7, 5, 3]) {
-    if (words.length < Math.min(n, 2)) continue;
+    if (!words.length) return -1;
     const re = new RegExp("\\b" + words.slice(0, n).join("[^A-Za-z0-9]+") + "\\b");
     const m = re.exec(src.slice(from));
     if (m) return from + m.index;
