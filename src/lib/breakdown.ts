@@ -30,13 +30,51 @@ export type Card = {
   /** how restless and how dark the passage feels, 0..1 (the reader's tone): the chapter's mood line is drawn from these */
   energy: number;
   dark: number;
+  /** things a writer may want to look at here (worked out from the cards, no model call): a short label and a sentence saying why */
+  flags: { label: string; tip: string }[];
 };
 export type ChapterCards = { idx: number; title: string; key: string; nsent: number; words: number; state: "none" | "done" | "running" | "error"; done: number; total: number; err: string; cards: Card[]; /** the cards are from before the chapter was last edited */ stale?: boolean };
 
 const wordsIn = (s: string) => (s.match(/[A-Za-z0-9][A-Za-z0-9'’-]*/g) ?? []).length;
 const nice = (id: string) => id.replace(/_/g, " ");
 
+/** Notes for the writer, from the cards alone. They are prompts to look, not faults: each says what was counted. */
+export function flagCards(cards: Card[]): void {
+  for (const c of cards) c.flags = [];
+  if (cards.length < 2) return;
+  const sorted = cards.map((c) => c.words).sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  let quiet = 0, told = false;
+  cards.forEach((c, i) => {
+    // a scene far longer than the chapter's others
+    if (cards.length >= 3 && c.words >= 400 && c.words > median * 2.5) c.flags.push({ label: "long scene", tip: `${c.words.toLocaleString()} words; the chapter's scenes are usually about ${median.toLocaleString()}.` });
+    // a long run with nobody speaking (said once, where it passes 600 words)
+    if (c.talk < 0.05) { quiet += c.words; if (quiet >= 600 && !told) { told = true; c.flags.push({ label: `no speech for ${Math.round(quiet / 50) * 50} words`, tip: `Nobody has spoken for about ${quiet.toLocaleString()} words by the end of this scene.` }); } }
+    else { quiet = 0; told = false; }
+    // nearly all speech, at length
+    if (c.talk >= 0.85 && c.words >= 300) c.flags.push({ label: "all speech", tip: `${Math.round(c.talk * 100)}% of this scene's ${c.words.toLocaleString()} words are speech: little says where people are or what they do.` });
+    // the mood has not moved for four scenes
+    if (i >= 3) {
+      const run = cards.slice(i - 3, i + 1), before = cards.slice(Math.max(0, i - 4), i);
+      const flat = (r: Card[]) => r.length === 4 && Math.max(...r.map((x) => x.energy)) - Math.min(...r.map((x) => x.energy)) < 0.1 && Math.max(...r.map((x) => x.dark)) - Math.min(...r.map((x) => x.dark)) < 0.1;
+      if (flat(run) && !(i >= 4 && flat(before))) c.flags.push({ label: "mood level for 4 scenes", tip: "The last four scenes are about as restless and as dark as each other." });
+    }
+  });
+  // someone who was in two or more scenes and is then gone for the last three or more
+  const seen = new Map<string, number[]>();
+  cards.forEach((c, i) => c.who.forEach((w) => seen.set(w, [...(seen.get(w) ?? []), i])));
+  for (const [w, at] of seen) {
+    const last = at[at.length - 1], after = cards.length - 1 - last;
+    if (at.length >= 2 && after >= 3) cards[last].flags.push({ label: `last of ${w}`, tip: `${w} is in ${at.length} scenes up to here and in none of the ${after} after it in this chapter.` });
+  }
+}
+
 function cardsOf(scenes: Scene[], sents: Sentence[]): Card[] {
+  const cards = cardsRaw(scenes, sents);
+  flagCards(cards);
+  return cards;
+}
+function cardsRaw(scenes: Scene[], sents: Sentence[]): Card[] {
   return scenes.map((s, n) => {
     const mine = sents.filter((x) => x.id >= s.from && x.id <= s.to);
     const words = mine.reduce((a, x) => a + wordsIn(x.text), 0);
@@ -59,6 +97,7 @@ function cardsOf(scenes: Scene[], sents: Sentence[]): Card[] {
       visual: s.visual,
       energy: Math.max(0, Math.min(1, s.tone?.energy ?? 0.3)),
       dark: Math.max(0, Math.min(1, s.tone?.dark ?? (s.interior ? 0.5 : 0.2))),
+      flags: [],
     };
   });
 }

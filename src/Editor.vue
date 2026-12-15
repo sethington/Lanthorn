@@ -1106,13 +1106,14 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
           <strong>{{ r.title }}</strong>
           <span>{{ r.words.toLocaleString() }} words<template v-if="r.cards.length"> · {{ r.cards.length }} {{ r.cards.length === 1 ? "scene" : "scenes" }}</template></span>
         </button>
-        <button v-for="(c, ci) in r.cards" :key="ci" class="card" :class="{ on: activeCard === `${ri}:${ci}`, plain: !c.visual || r.stale }" :title="c.gist" @click="gotoLine(stripPlaces[ri]?.lines[ci] ?? 1)">
+        <button v-for="(c, ci) in r.cards" :key="ci" class="card" :class="{ on: activeCard === `${ri}:${ci}`, plain: !c.visual || r.stale }" :title="[c.gist, ...c.flags.map((f) => '⚑ ' + f.tip)].join('\n')" @click="gotoLine(stripPlaces[ri]?.lines[ci] ?? 1)">
           <i class="band" :style="{ background: bandOf(c) }" />
           <b>{{ c.n }}. {{ c.place }}</b>
           <span class="meta">{{ c.interior ? "indoors" : "outdoors" }} · {{ c.time }}<template v-if="c.weather && c.weather !== 'clear' && !c.interior"> · {{ c.weather }}</template></span>
           <span class="mood">{{ c.mood }}</span>
           <span v-if="c.who.length" class="who">{{ c.who.join(", ") }}</span>
           <span class="gist">{{ c.gist }}</span>
+          <span v-if="c.flags.length && !r.stale" class="flag">⚑ {{ c.flags.map((f) => f.label).join(" · ") }}</span>
           <span class="count">{{ c.words.toLocaleString() }} words<template v-if="c.talk >= 0.15"> · {{ Math.round(c.talk * 100) }}% speech</template></span>
         </button>
         <div v-if="r.state !== 'done'" class="card ask">
@@ -1268,7 +1269,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .ed.focus .pane :deep(.cm-gutters) { display: none; }
 .ed.focus .pane :deep(.cm-activeLine) { background: transparent; }
 .foot { min-width: 0; }
-.strip .srow { display: flex; gap: 6px; align-items: stretch; height: 124px; }
+.strip .srow { display: flex; gap: 6px; align-items: stretch; height: 138px; }
 .strip { display: flex; gap: 14px; overflow-x: auto; overflow-y: hidden; padding: 8px 14px 10px; border-top: 1px solid #1f232a; background: #0f1216; scroll-snap-type: x proximity; }
 .strip .none { margin: 6px 2px; color: #6d7280; font-size: 12px; }
 .strip .sgroup { display: flex; flex-direction: column; gap: 5px; flex: none; padding-right: 14px; border-right: 1px solid #1f232a; }
@@ -1278,7 +1279,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .strip .chead:hover { background: #161a21; color: #e6e8ee; }
 .strip .chead strong { font-size: 12.5px; color: #e6e8ee; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .strip .chead span { font-size: 11px; color: #6d7280; }
-.strip .card { width: 172px; height: 124px; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 0 9px 7px; background: #151920; border: 1px solid #232832; border-radius: 7px; overflow: hidden; font-size: 11.5px; color: #aab0bd; }
+.strip .card { width: 172px; height: 138px; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 0 9px 7px; background: #151920; border: 1px solid #232832; border-radius: 7px; overflow: hidden; font-size: 11.5px; color: #aab0bd; }
 .strip button.card:hover { border-color: #3a4352; background: #181d25; }
 .strip .card.on { border-color: #7aa2f7; }
 .strip .card.plain { opacity: .75; }
@@ -1288,6 +1289,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .strip .card .mood { color: #e8c870; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .card .who { color: #9ec4ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
 .strip .card .gist { flex: 1; min-height: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+.strip .card .flag { color: #e8a070; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: none; }
 .strip .card .count { color: #6d7280; font-size: 11px; }
 .strip .card.ask { justify-content: center; gap: 8px; padding-top: 7px; border-style: dashed; }
 .strip .card.ask button { align-self: flex-start; padding: 4px 10px; border-radius: 5px; background: #26324a; color: #cfe0ff; font-weight: 600; }
