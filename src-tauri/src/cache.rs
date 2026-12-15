@@ -89,6 +89,19 @@ pub fn prune(app: &AppHandle, version: &str, max_bytes: u64) -> Result<Pruned, S
             removed += 1;
         }
     }
+    // pictures a development check left behind (one per stage cue it looked at)
+    if let Ok(rd) = std::fs::read_dir(&r) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("critic-") && name.ends_with(".png") {
+                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                if std::fs::remove_file(e.path()).is_ok() {
+                    removed += 1;
+                    freed += size;
+                }
+            }
+        }
+    }
     let mut kept: Vec<(SystemTime, PathBuf, u64)> = Vec::new();
     let Ok(rd) = std::fs::read_dir(r.join("live")) else { return Ok(Pruned { removed, freed_bytes: freed }) };
     let prefix = format!("{version}-");

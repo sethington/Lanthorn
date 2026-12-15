@@ -607,7 +607,9 @@ async function analyzeChapter(c: Chap, force = false) {
           if (text) c.cached++;
           else {
             usedModel = true;
-            const r = await api.llmComplete("scene", SYSTEM, user);
+            // the reader is at (or past) a passage with no picture yet: answer quickly (about a quarter of the time); passages read ahead of them get the model's full care
+            const waiting = owner[chapterIdx.value] === c && c.base + i * CHUNK <= curSid.value + 5;
+            const r = await api.llmComplete("scene", SYSTEM, user, waiting ? "low" : undefined);
             lastModel.value = r.model;
             recordChapterUsage(c.key, r.usage);
             text = r.text;

@@ -2,6 +2,15 @@
 // creatures, outfits or props are written in ONE call and each kept separately in the cache: a scene costs three calls, not a dozen.
 import { api } from "./api";
 
+/** One at a time per kind of thing: two places made at once share their cast and props, and the second finds what the first wrote in
+ *  the cache instead of asking the model for the same people again. */
+const tails = new Map<string, Promise<unknown>>();
+export function inTurn<T>(kind: string, f: () => Promise<T>): Promise<T> {
+  const run = (tails.get(kind) ?? Promise.resolve()).then(f, f);
+  tails.set(kind, run.catch(() => {}));
+  return run;
+}
+
 export function jsonOf(text: string): any | null {
   const a = text.indexOf("{"), b = text.lastIndexOf("}");
   if (a < 0 || b < a) return null;

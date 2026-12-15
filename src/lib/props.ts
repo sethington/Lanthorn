@@ -1,6 +1,6 @@
 // Props the picture library has no model for: the language model draws each as a small assembly of simple shapes, once, and the result is kept.
 import { api } from "./api";
-import { askMany } from "./author";
+import { askMany, inTurn } from "./author";
 
 export type Part = { s: "box" | "cyl" | "sphere" | "cone"; p: [number, number, number]; d: number[]; c: string; m?: number; r?: [number, number, number] };
 
@@ -37,6 +37,9 @@ export function parseParts(text: string, big = false): Part[] | null {
 
 /** Parts for each phrase (cached across books: a tankard is a tankard). Uncached ones are written in at most two model calls (props, set pieces), not one each. Phrases that fail are left out. */
 export async function makeProps(phrases: string[], kinds: Record<string, "prop" | "set"> = {}, cacheOnly = false): Promise<Record<string, Part[]>> {
+  return cacheOnly ? makePropsNow(phrases, kinds, cacheOnly) : inTurn("prop", () => makePropsNow(phrases, kinds, cacheOnly));
+}
+async function makePropsNow(phrases: string[], kinds: Record<string, "prop" | "set"> = {}, cacheOnly = false): Promise<Record<string, Part[]>> {
   const out: Record<string, Part[]> = {};
   const todo: { ph: string; big: boolean; what: string; key: string }[] = [];
   for (const ph of phrases.slice(0, 6)) {

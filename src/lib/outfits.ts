@@ -2,7 +2,7 @@
 // and cutlass, a queen's crown and long gown, a schoolgirl's satchel), kept for every later book. The runtime paints the colours onto the body
 // and hangs the skirt and each item on a joint, so any costume is data, not code. (personLook in resolve.ts is the fallback.)
 import { api } from "./api";
-import { askMany } from "./author";
+import { askMany, inTurn } from "./author";
 
 export type OutfitItem = { at: "head" | "chest" | "hips" | "back" | "hand_r" | "hand_l" | "feet"; s: "ell" | "box" | "cyl" | "cone"; d: number[]; c: string; p: [number, number, number]; r?: [number, number, number]; m?: number };
 export type Outfit = {
@@ -62,6 +62,9 @@ export async function makeOutfit(key: string, desc: string, cacheOnly = false, f
 
 /** Outfits for several people in ONE model call (cached ones are not asked for again). key -> outfit. */
 export async function makeOutfits(list: { key: string; desc: string; feedback?: string }[], cacheOnly = false): Promise<Record<string, Outfit>> {
+  return cacheOnly ? makeOutfitsNow(list, cacheOnly) : inTurn("outfit", () => makeOutfitsNow(list, cacheOnly));
+}
+async function makeOutfitsNow(list: { key: string; desc: string; feedback?: string }[], cacheOnly = false): Promise<Record<string, Outfit>> {
   const out: Record<string, Outfit> = {};
   const todo: { key: string; desc: string; k: string; feedback?: string }[] = [];
   for (const it of list) {

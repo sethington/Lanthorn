@@ -186,10 +186,10 @@ async fn fetch_page(url: String) -> Result<web::Page, String> {
 }
 
 #[tauri::command]
-async fn llm_complete(app: AppHandle, job: String, system: String, user: String) -> Result<llm::Completion, String> {
+async fn llm_complete(app: AppHandle, job: String, system: String, user: String, effort: Option<String>) -> Result<llm::Completion, String> {
     let s = settings::load(&app).await?;
     let (p, model) = llm::resolve(&s, &job)?;
-    llm::complete_with(&app, p, model, &system, &user).await
+    llm::complete_job(&app, &job, p, model, &system, &user, None, effort.as_deref()).await
 }
 
 #[tauri::command]
@@ -202,7 +202,7 @@ async fn llm_vision(app: AppHandle, job: String, system: String, user: String, i
     if path.extension().map(|e| e != "png").unwrap_or(true) || !path.starts_with(&cache) {
         return Err("pictures must be PNGs in the app's cache folder".into());
     }
-    llm::describe_image(&app, p, model, &system, &user, &path).await
+    llm::complete_job(&app, &job, p, model, &system, &user, Some(&path), None).await
 }
 
 #[tauri::command]

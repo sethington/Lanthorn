@@ -3,7 +3,7 @@
 // rabbit, a dragon, an angel or a talking teapot for the book in hand, and it is kept for every later book. The built-in builders below are the
 // fallback when no model is routed, and the worked examples the model is shown.
 import { api } from "./api";
-import { askMany } from "./author";
+import { askMany, inTurn } from "./author";
 
 export type RigRole = "body" | "head" | "leg" | "arm" | "wing" | "tail" | "ear" | "jaw" | "seg" | "none";
 export type RigPart = {
@@ -195,6 +195,9 @@ export async function makeRig(key: string, desc: string, cacheOnly = false, feed
 
 /** Rigs for several characters in ONE model call (cached ones are not asked for again). key -> rig. */
 export async function makeRigs(list: { key: string; desc: string; feedback?: string }[], cacheOnly = false): Promise<Record<string, Rig>> {
+  return cacheOnly ? makeRigsNow(list, cacheOnly) : inTurn("rig", () => makeRigsNow(list, cacheOnly));
+}
+async function makeRigsNow(list: { key: string; desc: string; feedback?: string }[], cacheOnly = false): Promise<Record<string, Rig>> {
   const out: Record<string, Rig> = {};
   const todo: { key: string; desc: string; k: string; feedback?: string }[] = [];
   for (const it of list) {

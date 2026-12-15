@@ -51,10 +51,18 @@ pub struct TestResult {
     pub error: Option<String>,
 }
 
+/// The small model for short structured jobs (the judge, outfits and props). An older CLI that does not know it gets the alias instead.
+pub const SMALL: &str = "claude-haiku-5-5";
+/// Jobs whose reply is a short JSON object: the model answers at once. Left to itself it reasons silently first, about four times the
+/// time and the output tokens for the same answer (measured on a prop design: 18 s against 5 s).
+pub fn quick(job: &str) -> bool {
+    job == "judge" || job == "author"
+}
+
 pub fn resolve<'a>(s: &'a Settings, job: &str) -> Result<(&'a Provider, Option<String>), String> {
     // an install with no route for the judge or for authoring (characters, outfits, props) uses the book-scan one, on the smallest model
     // designing a living thing (a body built from shaped parts) is done once per kind of animal and kept, so it gets a stronger model than the bulk authoring does
-    let fallback = if (job == "design" || job == "rewrite") && !s.routing.contains_key(job) { s.routing.get("scan").map(|r| Route { provider: r.provider.clone(), model: Some("sonnet".into()) }) } else if (job == "judge" || job == "author") && !s.routing.contains_key(job) { s.routing.get("scan").map(|r| Route { provider: r.provider.clone(), model: Some("haiku".into()) }) } else { None };
+    let fallback = if (job == "design" || job == "rewrite") && !s.routing.contains_key(job) { s.routing.get("scan").map(|r| Route { provider: r.provider.clone(), model: Some("sonnet".into()) }) } else if (job == "judge" || job == "author") && !s.routing.contains_key(job) { s.routing.get("scan").map(|r| Route { provider: r.provider.clone(), model: Some(SMALL.into()) }) } else { None };
     let route = s
         .routing
         .get(job)
@@ -71,9 +79,14 @@ pub fn resolve<'a>(s: &'a Settings, job: &str) -> Result<(&'a Provider, Option<S
 
 /// Run a command through the user's login shell so node/python resolve as they do in a terminal.
 pub async fn run_cli(path: &str, args: Vec<String>, stdin: Option<&str>, cwd: &std::path::Path) -> Result<(String, String, bool), String> {
+    run_cli_env(path, args, stdin, cwd, &[]).await
+}
+
+pub async fn run_cli_env(path: &str, args: Vec<String>, stdin: Option<&str>, cwd: &std::path::Path, env: &[(&str, &str)]) -> Result<(String, String, bool), String> {
     let mut cmd = tokio::process::Command::new("/bin/zsh");
     cmd.arg("-lc").arg("exec \"$@\"").arg("lanthorn").arg(path);
     cmd.args(args);
+    cmd.envs(env.iter().copied());
     cmd.current_dir(cwd);
     cmd.stdin(std::process::Stdio::piped());
     cmd.stdout(std::process::Stdio::piped());
@@ -97,7 +110,9 @@ pub async fn run_cli(path: &str, args: Vec<String>, stdin: Option<&str>, cwd: &s
     ))
 }
 
-async fn complete_agent(app: &AppHandle, p: &Provider, model: Option<&str>, system: &str, user: &str) -> Result<(String, Option<String>, Usage), String> {
+const NO_THINKING: [(&str, &str); 1] = [("MAX_THINKING_TOKENS", "0")];
+
+async fn complete_agent(app: &AppHandle, p: &Provider, model: Option<&str>, system: &str, user: &str, quick: bool, effort: Option<&str>) -> Result<(String, Option<String>, Usage), String> {
     let cwd = settings::work_dir(app)?;
     let path = p.path.clone().ok_or("agent has no path")?;
     match p.cli.as_deref() {
@@ -112,7 +127,11 @@ async fn complete_agent(app: &AppHandle, p: &Provider, model: Option<&str>, syst
                 args.push("--model".into());
                 args.push(m.to_string());
             }
-            let (out, err, ok) = run_cli(&path, args, Some(user), &cwd).await?;
+            if let (Some(e), false) = (effort, quick) {
+                args.push("--effort".into());
+                args.push(e.to_string());
+            }
+            let (out, err, ok) = run_cli_env(&path, args, Some(user), &cwd, if quick { &NO_THINKING } else { &[] }).await?;
             let v: Value = serde_json::from_str(out.trim()).map_err(|_| format!("claude returned non-JSON: {}", trunc(&format!("{out}{err}"))))?;
             if v["is_error"].as_bool().unwrap_or(!ok) {
                 return Err(v["result"].as_str().unwrap_or("claude reported an error").to_string());
@@ -208,11 +227,28 @@ fn trunc(s: &str) -> String {
     if t.chars().count() > 400 { format!("{}…", t.chars().take(400).collect::<String>()) } else { t.to_string() }
 }
 
-pub async fn complete_with(app: &AppHandle, p: &Provider, model: Option<String>, system: &str, user: &str) -> Result<Completion, String> {
+/// A job's call: quick jobs answer without silent reasoning, and the small model falls back to its alias where the CLI does not know it.
+/// effort: "low" when the reader is waiting on this answer (a passage with no picture yet): about a quarter of the time of the default.
+pub async fn complete_job(app: &AppHandle, job: &str, p: &Provider, model: Option<String>, system: &str, user: &str, image: Option<&std::path::Path>, effort: Option<&str>) -> Result<Completion, String> {
+    let q = quick(job);
+    let effort = effort.filter(|e| matches!(*e, "low" | "medium" | "high"));
+    let go = |m: Option<String>| async move {
+        match image {
+            Some(i) => describe_image(app, p, m, system, user, i, q).await,
+            None => complete_with(app, p, m, system, user, q, effort).await,
+        }
+    };
+    match go(model.clone()).await {
+        Err(e) if model.as_deref() == Some(SMALL) && e.to_lowercase().contains("model") => go(Some("haiku".into())).await,
+        r => r,
+    }
+}
+
+pub async fn complete_with(app: &AppHandle, p: &Provider, model: Option<String>, system: &str, user: &str, quick: bool, effort: Option<&str>) -> Result<Completion, String> {
     let t = Instant::now();
     let asked = model.clone().unwrap_or_default();
     let (text, used, usage) = match p.kind.as_str() {
-        "agent" => complete_agent(app, p, model.as_deref(), system, user).await?,
+        "agent" => complete_agent(app, p, model.as_deref(), system, user, quick, effort).await?,
         "endpoint" => { let (x, u) = complete_endpoint(p, model.as_deref(), system, user).await?; (x, None, u) }
         other => return Err(format!("unknown provider kind '{other}'")),
     };
@@ -221,7 +257,7 @@ pub async fn complete_with(app: &AppHandle, p: &Provider, model: Option<String>,
 
 pub async fn test(app: &AppHandle, p: &Provider, model: Option<String>) -> TestResult {
     let t = Instant::now();
-    match complete_with(app, p, model, "Reply with JSON only.", "{\"reply\":\"ok\"}").await {
+    match complete_with(app, p, model, "Reply with JSON only.", "{\"reply\":\"ok\"}", true, None).await {
         Ok(c) => TestResult { ok: true, ms: c.ms, sample: trunc(&c.text), model: c.model, error: None },
         Err(e) => TestResult { ok: false, ms: t.elapsed().as_millis(), sample: String::new(), model: String::new(), error: Some(e) },
     }
@@ -278,7 +314,7 @@ fn b64(data: &[u8]) -> String {
 
 /// A model looks at one picture. The picture goes in the message itself (not through a file-reading tool, which costs a second model
 /// turn and a large tool prompt: about ten times the price).
-pub async fn describe_image(app: &AppHandle, p: &Provider, model: Option<String>, system: &str, user: &str, image: &std::path::Path) -> Result<Completion, String> {
+pub async fn describe_image(app: &AppHandle, p: &Provider, model: Option<String>, system: &str, user: &str, image: &std::path::Path, quick: bool) -> Result<Completion, String> {
     let t = Instant::now();
     if p.kind != "agent" || p.cli.as_deref() != Some("claude") {
         return Err("looking at pictures needs the Claude Code CLI as the model".into());
@@ -299,7 +335,7 @@ pub async fn describe_image(app: &AppHandle, p: &Provider, model: Option<String>
         args.push("--model".into());
         args.push(m.to_string());
     }
-    let (out, err, ok) = run_cli(&path, args, Some(&format!("{msg}\n")), &cwd).await?;
+    let (out, err, ok) = run_cli_env(&path, args, Some(&format!("{msg}\n")), &cwd, if quick { &NO_THINKING } else { &[] }).await?;
     // the last line of the stream is the result
     let v: Value = out
         .lines()

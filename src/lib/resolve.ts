@@ -1047,6 +1047,18 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     const hx = room.w / 2 - 0.45, hz = room.d / 2 - 0.45;
     for (const g of figures) for (const a of g.acts ?? []) if (a.do === "walk_to") [a.tx, a.tz] = [Math.max(-hx, Math.min(hx, a.tx!)), Math.max(-hz, Math.min(hz, a.tz!))];
   }
+  // nor into the furniture: a walk that ends in or just behind a piece stops short of it, on the side they came from
+  if (room) for (const g of figures) {
+    let [fx, fz] = [g.x, g.z];
+    for (const a of g.acts ?? []) if (a.do === "walk_to") {
+      const hit = assets.find((m) => m.pos[1] < 0.1 && !m.id.startsWith("bld:") && m.id !== "proc:fx-chair" && Math.hypot(m.pos[0] - a.tx!, m.pos[2] - a.tz!) < 0.6);
+      if (hit) {
+        const dx = fx - hit.pos[0], dz = fz - hit.pos[2], dd = Math.hypot(dx, dz) || 1;
+        [a.tx, a.tz] = dd < 0.8 ? [fx, fz] : [hit.pos[0] + (dx / dd) * 0.8, hit.pos[2] + (dz / dd) * 0.8];
+      }
+      [fx, fz] = [a.tx!, a.tz!];
+    }
+  }
   // nobody stands inside the chimney breast (entrances by the left wall were put there)
   if (room && (room.fixtures ?? []).includes("hearth")) {
     const edge = -room.w / 2 + 1.1, inside = (x: number, z: number) => x < edge && Math.abs(z + room.d * 0.1) < 1.4;
@@ -1153,6 +1165,24 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
         if (g.onMachine || Math.hypot(g.x - tgt[0], g.z - tgt[2]) < 0.8) continue;
         const dx = p[0] - g.x, dz = p[2] - g.z, dd = Math.hypot(dx, dz);
         if (dd < 2.2) { const k = dd < 0.01 ? 0 : 2.2 / dd; p = [g.x + (dd < 0.01 ? 2.2 : dx * k), p[1], g.z + (dd < 0.01 ? 0 : dz * k)]; }
+      }
+      // walls and other people can leave the lens against the subject's shoulder (someone standing by a wall, wanted from the wall's side):
+      // then stand where there is room, the spot around them that is inside the walls and furthest from everyone else
+      if (room && Math.hypot(p[0] - tgt[0], p[2] - tgt[2]) < Math.min(1.3, d * 0.6)) {
+        const d2 = Math.min(Math.max(d, 1.3), 2.4);
+        let best = p, bestScore = -1;
+        for (let k = 0; k < 12; k++) {
+          const a2 = a + (k * Math.PI) / 6, q: [number, number, number] = [tgt[0] + Math.sin(a2) * d2, p[1], tgt[2] + Math.cos(a2) * d2];
+          if (Math.abs(q[0]) > room.w / 2 - 0.4 || Math.abs(q[2]) > room.d / 2 - 0.4) continue;
+          const others = figures.filter((g) => !g.onMachine && Math.hypot(g.x - tgt[0], g.z - tgt[2]) >= 0.8);
+          // (nobody standing in the line of sight either)
+          const score = Math.min(3, ...others.map((g) => Math.min(Math.hypot(g.x - q[0], g.z - q[2]), Math.hypot(g.x - (q[0] + tgt[0]) / 2, g.z - (q[2] + tgt[2]) / 2) * 1.5)));
+          // (nor inside the furniture, nor with a tall piece between)
+          const clear = Math.min(3, ...assets.filter((m) => !m.id.startsWith("bld:")).map((m) => Math.min(Math.hypot(m.pos[0] - q[0], m.pos[2] - q[2]) / 0.45, Math.hypot(m.pos[0] - (q[0] + tgt[0]) / 2, m.pos[2] - (q[2] + tgt[2]) / 2) / 0.3)));
+          const sc = Math.min(score, clear);
+          if (sc > bestScore) { bestScore = sc; best = q; }
+        }
+        p = best;
       }
       return p;
     };
@@ -1308,7 +1338,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt161";
+export const RUNTIME_VERSION = "rt165";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {

@@ -83,5 +83,5 @@ export const api = {
   endpointModels: (providerId?: string, baseUrl?: string, key?: string) => need(() => invoke<string[]>("endpoint_models", { providerId: providerId ?? null, baseUrl: baseUrl ?? null, key: key ?? null })),
   cacheDir: () => need(() => invoke<string>("cache_dir")),
   llmVision: (job: string, system: string, user: string, image: string) => need(() => invoke<Completion>("llm_vision", { job, system, user, image })).then((c) => { recordUsage(job, c.usage); return c; }),
-  llmComplete: (job: string, system: string, user: string) => need(() => invoke<Completion>("llm_complete", { job, system, user })).then((c) => { recordUsage(job, c.usage); return c; }),
+  llmComplete: (job: string, system: string, user: string, effort?: "low") => need(() => invoke<Completion>("llm_complete", { job, system, user, effort: effort ?? null })).then((c) => { recordUsage(job, c.usage); return c; }),
 };
