@@ -18,7 +18,7 @@ import { IMAGE_EXTS, STORE_PREFIX, blobUrl, loadImage } from "./lib/images";
 import { api } from "./lib/api";
 import type { Book } from "./lib/book";
 import { baseName, docToBook, fileDocId, markdownOfBook, md, newDocId, parseDoc, plainOf, stripDirectives } from "./lib/markdown";
-import { type Doc, type Suggestion, helpWith, loadCorpus, recordTaste } from "./lib/helper";
+import { type Doc, type Suggestion, helpWith, loadCorpus, recordTaste, recall, loadDismissed, saveDismissed, voice, voiceLine } from "./lib/helper";
 import { fmtTokens, tokensOf, usage, useBook } from "./lib/usage";
 import ExportPdf from "./ExportPdf.vue";
 import { exportHtml } from "./lib/htmlExport";
@@ -365,7 +365,9 @@ async function runRewrite() {
   rw.error = "";
   const before = doc.slice(Math.max(0, rw.from - 1500), rw.from);
   const after = doc.slice(rw.to, rw.to + 800);
-  const user = `Text before the passage (context only):\n${before || "(start of the document)"}\n\n<<<PASSAGE>>>\n${rw.original}\n<<<END PASSAGE>>>\n\nText after the passage (context only):\n${after || "(end of the document)"}\n\nWhy it should be rewritten, in the author's words: ${why}${rw.retryNote ? `\nThe last attempt was not right. The author adds: ${rw.retryNote}` : ""}`;
+  // how the rest of the document sounds, measured here: "keep their voice" with numbers to keep to
+  const sounds = voiceLine(voice(doc.slice(0, rw.from) + "\n\n" + doc.slice(rw.to)));
+  const user = `${sounds ? `How the author writes in the rest of this document (stay close to it unless their reason asks otherwise): ${sounds}\n\n` : ""}Text before the passage (context only):\n${before || "(start of the document)"}\n\n<<<PASSAGE>>>\n${rw.original}\n<<<END PASSAGE>>>\n\nText after the passage (context only):\n${after || "(end of the document)"}\n\nWhy it should be rewritten, in the author's words: ${why}${rw.retryNote ? `\nThe last attempt was not right. The author adds: ${rw.retryNote}` : ""}`;
   try {
     const c = await api.llmComplete("rewrite", REWRITE_SYSTEM, user);
     if (gen !== rw.gen) return; // cancelled, or asked again
@@ -471,7 +473,8 @@ const hp = reactive({
   folderOpen: false,
 });
 function saveFolder() { try { localStorage.setItem("lanthorn:writing-dir", hp.folder.trim()); } catch { /* optional */ } hpKey = ""; hp.folderOpen = false; if (hp.folder.trim()) checkNow(true); }
-const dismissed = new Set<string>();
+let dismissed = loadDismissed(id.value);
+watch(id, (v) => { dismissed = loadDismissed(v); });
 let corpus: Doc[] | null = null;
 let hpTimer = 0;
 let hpKey = "";
@@ -503,8 +506,11 @@ async function checkNow(force: boolean) {
   const passage = view.state.sliceDoc(range.from, range.to);
   const key = passage;
   if (!force && key === hpKey) return;
-  if (!force && Date.now() - hpAt < 15000) { scheduleHelper(15000 - (Date.now() - hpAt) + 200); return; }
   const doc = view.state.doc;
+  const inp = { passage, docLines: doc.toString().split("\n"), passageFrom: doc.lineAt(range.from).number - 1, passageTo: doc.lineAt(range.to).number - 1, docId: id.value, docTitle: title.value };
+  // (a paragraph already looked at gives its answer back at once, unless the writer asks again; only a new question waits its turn)
+  const known = force ? undefined : recall(inp, hp.folder.trim());
+  if (!force && !known && Date.now() - hpAt < 15000) { scheduleHelper(15000 - (Date.now() - hpAt) + 200); return; }
   const gen = ++hpGen;
   hp.status = "thinking";
   hp.err = "";
@@ -514,11 +520,10 @@ async function checkNow(force: boolean) {
   hp.label = passage.replace(/\s+/g, " ").slice(0, 70) + (passage.length > 70 ? "…" : "");
   try {
     if (!corpus) corpus = await loadCorpus(id.value);
-    const res = await helpWith({ passage, docLines: doc.toString().split("\n"), passageFrom: doc.lineAt(range.from).number - 1, passageTo: doc.lineAt(range.to).number - 1, docId: id.value, docTitle: title.value }, corpus, hp.folder.trim());
+    const res = known ?? await helpWith(inp, corpus, hp.folder.trim());
     if (gen !== hpGen) return;
     hpKey = key;
-    hpAt = Date.now();
-    hp.checks++;
+    if (!known) { hpAt = Date.now(); hp.checks++; }
     hp.items = res.suggestions.filter((q) => !dismissed.has(q.id));
     hp.info = hp.items.length ? "" : `Nothing to suggest here (looked for ${res.terms.slice(0, 4).join(", ") || "related writing"}${res.hits ? `; ${res.hits} matching lines` : ""}).`;
   } catch (e) {
@@ -541,7 +546,7 @@ function showItem(q: Suggestion, on: boolean) {
   view.dispatch({ effects: setFocusRange.of(r), ...(on && r ? { scrollIntoView: true } : {}) });
   if (on && r) view.dispatch({ effects: EditorView.scrollIntoView(r.from, { y: "center" }) });
 }
-function dismiss(q: Suggestion, taken = false) { recordTaste(q.type, taken); dismissed.add(q.id); hp.items = hp.items.filter((x) => x.id !== q.id); view?.dispatch({ effects: setFocusRange.of(null) }); }
+function dismiss(q: Suggestion, taken = false) { recordTaste(q.type, taken); dismissed.add(q.id); saveDismissed(id.value, dismissed); hp.items = hp.items.filter((x) => x.id !== q.id); view?.dispatch({ effects: setFocusRange.of(null) }); }
 const docHref = (id: string) => `lanthorn://doc/${id}`;
 function linkAnchor(q: Suggestion, href: string): boolean {
   if (!view) return false;

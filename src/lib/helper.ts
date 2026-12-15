@@ -1,10 +1,10 @@
 // The writing helper. It watches the passage you are writing and offers links, references and tone corrections, drawn from this document and from
 // your other writing. To keep the model's context small it never reads the whole of anything:
-//   1. a small call looks at the passage and the document's outline and says what to look up (a handful of terms);
+//   1. what to look up is picked here: the names in the passage and its words that are rare in your other writing (a handful of terms);
 //   2. those are grepped, here, through this document and your other documents, and only the best few lines come back;
 //   3. how the passage sounds (sentence length, voice, contractions...) is measured here, against the rest of this document and your other writing,
 //      and only the numbers go to the model;
-//   4. one call, with the passage, the outline, the grep hits and the numbers, gives the suggestions.
+//   4. one call (the only one), with the passage, the outline, the grep hits and the numbers, gives the suggestions.
 
 import { extractDirectives } from "./directives";
 import { api } from "./api";
@@ -153,9 +153,46 @@ export function outline(lines: string[]): string {
   return out.slice(0, 40).join("\n") || "(no headings yet)";
 }
 
-// ---- the two calls
-const PLAN_SYSTEM = `You help a writer who is in the middle of a piece. From the passage they are working on and the outline of the whole document, say what to look up in the rest of this document and in their other writing, so you can link to it, cite it, or match its tone. Reply with ONE JSON object only: {"terms":["..."]}. 3 to 8 terms: distinctive names, topics, claims or phrases that the passage mentions or builds on (a word or two each, as they would be written). No common words.`;
+// ---- what to look up, without asking a model
+const COMMON = new Set("about above after again against almost along already also although always among another around because become before behind being below between beyond cannot could during either enough every first found given going great having however indeed instead itself least little maybe might never nothing often other others people perhaps quite rather really right second seems should simply since something sometimes still thing things think though thought three through together toward under until using where whether which while whole whose within without would years there their these those could began before".split(" "));
+const lowOf = (d: Doc & { low?: string }) => (d.low ??= d.lines.join("\n").toLowerCase());
+/** Up to six terms worth searching for: names (capitalised words inside a sentence, kept together), and the passage's words that the writer's
+ *  other documents use, but seldom. A word used everywhere finds nothing useful; a word used nowhere finds nothing at all. */
+export function pickTerms(passage: string, docs: Doc[], max = 6): string[] {
+  const plain = passage.replace(/```[\s\S]*?```/g, " ").replace(/<[^>]+>/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+  const score = new Map<string, number>();
+  const bump = (t: string, by: number) => score.set(t, (score.get(t) ?? 0) + by);
+  // names: one or more capitalised words not at the start of a sentence
+  for (const m of plain.matchAll(/(?<![.!?]\s|^|\n\s*|["“(]\s*)\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){0,2}\b/g)) if (!COMMON.has(m[0].toLowerCase()) && !STOP.has(m[0].toLowerCase())) bump(m[0], 2);
+  for (const m of plain.matchAll(/\b[a-z][a-z'’-]{4,}\b/g)) { const w = m[0].replace(/['’]s$/, ""); if (w.length >= 5 && !COMMON.has(w)) bump(w, 1); }
+  const N = Math.max(1, docs.length);
+  const ranked = [...score.entries()].map(([t, tf]) => {
+    const low = t.toLowerCase();
+    const df = docs.reduce((n, d) => n + (lowOf(d).includes(low) ? 1 : 0), 0);
+    const rarity = Math.log((N + 1) / (df + 0.5));
+    return { t, s: Math.min(3, tf) * (0.4 + rarity) * (df > 0 ? 1.6 : /^[A-Z]/.test(t) ? 1 : 0.3) * (/^[A-Z]/.test(t) ? 1.5 : 1) * (t.length >= 8 ? 1.2 : 1) };
+  }).sort((a, b) => b.s - a.s);
+  const out: string[] = [];
+  for (const { t } of ranked) { if (!out.some((o) => o.toLowerCase().includes(t.toLowerCase()) || t.toLowerCase().includes(o.toLowerCase()))) out.push(t); if (out.length >= max) break; }
+  return out;
+}
 
+/** How the writer sounds, in a line (for a rewrite to keep to). */
+export function voiceLine(v: Voice): string {
+  return v.words < 120 ? "" : `sentences average ${v.sentence} words; ${v.contractions} contractions, ${v.first} I/we and ${v.second} you per 100 words; ${v.long} long words per 100; paragraphs about ${v.paragraph} words`;
+}
+
+// ---- suggestions already made for a passage are kept, so going back to a paragraph does not ask the model again
+const answered = new Map<string, HelpResult>();
+const answerKey = (inp: HelpInput, folder: string) => `${inp.docId}|${folder}|${inp.passage}`;
+export const recall = (inp: HelpInput, folder = ""): HelpResult | undefined => answered.get(answerKey(inp, folder));
+
+// ---- what the writer waved away in a document stays away (kept with the document's id)
+const DISMISSED = (docId: string) => `lanthorn:helper-dismissed:${docId}`;
+export function loadDismissed(docId: string): Set<string> { try { return new Set(JSON.parse(localStorage.getItem(DISMISSED(docId)) || "[]")); } catch { return new Set(); } }
+export function saveDismissed(docId: string, ids: Set<string>) { try { localStorage.setItem(DISMISSED(docId), JSON.stringify([...ids].slice(-300))); } catch { /* optional */ } }
+
+// ---- the call
 const HELP_SYSTEM = `You are a writing helper beside a writer's Markdown editor. You are given the passage they are working on, the outline of the document, matching lines found by searching the document and their other writing, and measurements of how the passage sounds compared with the rest. Suggest only what would clearly help; fewer is better; at most 5. Reply with ONE JSON object only: {"suggestions":[{"type":"link|resource|reference|tone|style|consistency","anchor":"exact words from the passage this is about, up to 60 characters, or empty","title":"up to 8 words","detail":"up to 30 words","doc":"id of one of the documents in the matches (link, reference)","line":<its line number>,"url":"only an address you are certain exists","query":"a web search that finds a good source","fix":"only when changing the passage's own words is the right action (tone, style, a wrong fact): one sentence telling a rewriter what to change; omit it otherwise, e.g. for a duplicate or a missing source"}]}
 - Matches whose id starts with file: are files in the writer's own folder: cite them (reference) but never link to them.
 - link: the anchor words could link to another of their documents (use the id and line from the matches), or to a stable, well-known page (give url only if you are certain of it; never invent addresses).
@@ -190,13 +227,9 @@ export type HelpResult = { suggestions: Suggestion[]; hits: number; terms: strin
 
 export async function helpWith(inp: HelpInput, corpus: Doc[], folder = ""): Promise<HelpResult> {
   const out = outline(inp.docLines);
-  // 1. what to look up
-  let terms: string[] = [];
-  try {
-    const c = await api.llmComplete("author", PLAN_SYSTEM, `Outline:\n${out}\n\nPassage:\n${inp.passage.slice(0, 1800)}`);
-    terms = (Array.isArray(jsonOf(c.text)?.terms) ? jsonOf(c.text).terms : []).map(String).slice(0, 8);
-  } catch { /* the model failed: the passage's own longest words stand in */ }
-  if (!terms.length) terms = Array.from(new Set(inp.passage.match(/\b[A-Z][a-z]{3,}\b|\b[a-z]{7,}\b/g) ?? [])).slice(0, 6);
+  // 1. what to look up: picked here, with no model call (the names in the passage, and its words that are rare in the writer's other work)
+  const hereAll: Doc = { id: inp.docId, title: inp.docTitle, lines: inp.docLines.filter((_, i) => i < inp.passageFrom || i > inp.passageTo) };
+  const terms = pickTerms(inp.passage, [hereAll, ...corpus]);
   // 2. grep, here: the rest of this document and the other writing
   const rest = inp.docLines.filter((_, i) => i < inp.passageFrom || i > inp.passageTo);
   const here: Doc = { id: inp.docId, title: `${inp.docTitle} (this document)`, lines: inp.docLines.map((l, i) => (i >= inp.passageFrom && i <= inp.passageTo ? "" : l)), here: true };
@@ -235,7 +268,8 @@ export async function helpWith(inp: HelpInput, corpus: Doc[], folder = ""): Prom
       tag = t.slice(0, 500);
     }
     suggestions.push({
-      id: `${type}:${String(s.anchor ?? "").slice(0, 30)}:${String(s.title).slice(0, 30)}`,
+      // (named by what it is about, not by the model's wording of it, so a reworded repeat of something dismissed stays dismissed)
+      id: typeof s.anchor === "string" && inp.passage.includes(s.anchor) && s.anchor.trim() ? `${type}:${s.anchor.trim().toLowerCase().slice(0, 40)}` : `${type}::${String(s.title).toLowerCase().slice(0, 30)}`,
       type,
       anchor: typeof s.anchor === "string" && inp.passage.includes(s.anchor) ? s.anchor.slice(0, 80) : "",
       title: String(s.title).slice(0, 80),
@@ -247,7 +281,10 @@ export async function helpWith(inp: HelpInput, corpus: Doc[], folder = ""): Prom
       ...(tag ? { tag } : {}),
     });
   }
-  return { suggestions: suggestions.slice(0, 5), hits: hits.length, terms, notes };
+  const result = { suggestions: suggestions.slice(0, 5), hits: hits.length, terms, notes };
+  answered.set(answerKey(inp, folder), result);
+  if (answered.size > 60) answered.delete(answered.keys().next().value!);
+  return result;
 }
 
 export { plainOf };

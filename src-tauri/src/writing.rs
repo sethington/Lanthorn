@@ -40,6 +40,36 @@ fn mentions(line: &str, term: &str) -> bool {
     false
 }
 
+/// A file's text and its lower-cased copy, kept between searches while the file is unchanged (same modified time and size): the helper
+/// searches the same folder every time the writer pauses, and reading and lower-casing thousands of files each time was most of the wait.
+type Kept = std::sync::Arc<(String, String)>;
+fn file_text(path: &std::path::Path, m: &std::fs::Metadata) -> Option<Kept> {
+    static KEPT: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, Kept)>>> = std::sync::Mutex::new(None);
+    static BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let stamp = (m.modified().ok()?, m.len());
+    {
+        let g = KEPT.lock().ok()?;
+        if let Some((t, n, k)) = g.as_ref().and_then(|h| h.get(path)) {
+            if (*t, *n) == stamp {
+                return Some(k.clone());
+            }
+        }
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let lowered = text.to_lowercase();
+    let size = text.len() + lowered.len();
+    let kept: Kept = std::sync::Arc::new((text, lowered));
+    let mut g = KEPT.lock().ok()?;
+    let h = g.get_or_insert_with(Default::default);
+    // at most about 200 MB of text is held; past that, start again
+    if BYTES.fetch_add(size, std::sync::atomic::Ordering::Relaxed) > 200_000_000 {
+        h.clear();
+        BYTES.store(size, std::sync::atomic::Ordering::Relaxed);
+    }
+    h.insert(path.to_path_buf(), (stamp.0, stamp.1, kept.clone()));
+    Some(kept)
+}
+
 pub fn grep(dir: &str, terms: &[String], max: usize) -> Result<Vec<FileHit>, String> {
     let root = expand(dir.trim());
     let meta = std::fs::symlink_metadata(&root).map_err(|_| format!("Can't open {}", root.display()))?;
@@ -79,7 +109,12 @@ pub fn grep(dir: &str, terms: &[String], max: usize) -> Result<Vec<FileHit>, Str
                 continue;
             }
             files += 1;
-            let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+            let Some(kept) = file_text(&e.path(), &m) else { continue };
+            let (text, lowered) = (&kept.0, &kept.1);
+            // (most files mention none of the terms: one pass over the whole text settles that before any line is looked at)
+            if !terms.iter().any(|t| lowered.contains(t.as_str())) {
+                continue;
+            }
             let lines: Vec<&str> = text.lines().collect();
             let mut per: Vec<FileHit> = vec![];
             for (i, l) in lines.iter().enumerate() {
@@ -200,4 +235,31 @@ pub fn write_docx(path: &str, bytes: &[u8]) -> Result<u64, String> {
     std::fs::write(&tmp, bytes).map_err(|e| format!("Couldn't write: {e}"))?;
     std::fs::rename(&tmp, &p).map_err(|e| { let _ = std::fs::remove_file(&tmp); format!("Couldn't save: {e}") })?;
     Ok(bytes.len() as u64)
+}
+
+#[cfg(test)]
+mod kept_tests {
+    #[test]
+    fn a_second_search_reuses_the_files_and_sees_an_edit() {
+        let dir = std::env::temp_dir().join(format!("lanthorn-grep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..300 {
+            std::fs::write(dir.join(format!("n{i}.md")), format!("# Note {i}\n\n{}\nThe heron stood by the weir.\n", "Plain filler words go here. ".repeat(400))).unwrap();
+        }
+        let terms = vec!["heron".to_string()];
+        let t = std::time::Instant::now();
+        let a = super::grep(dir.to_str().unwrap(), &terms, 5).unwrap();
+        let first = t.elapsed();
+        let t = std::time::Instant::now();
+        let b = super::grep(dir.to_str().unwrap(), &terms, 5).unwrap();
+        let second = t.elapsed();
+        eprintln!("first {first:?} second {second:?}");
+        assert_eq!(a.len(), 5);
+        assert_eq!(b.len(), 5);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(dir.join("n0.md"), "An otter, an otter, an otter by the weir.\n").unwrap();
+        let c = super::grep(dir.to_str().unwrap(), &["otter".to_string()], 5).unwrap();
+        assert_eq!(c.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
