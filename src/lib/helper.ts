@@ -12,6 +12,9 @@ import { jsonOf } from "./author";
 import { type Book } from "./book";
 import { markdownOfBook, plainOf } from "./markdown";
 
+/** The start of some words, cut at a word's end (an anchor cut mid-word would link half a word). */
+const wholeWords = (t: string, max: number) => (t.length <= max ? t : t.slice(0, max).replace(/\s+\S*$/, "") || t.slice(0, max));
+
 export type Suggestion = {
   id: string;
   type: "link" | "resource" | "reference" | "tone" | "style" | "consistency" | "direction";
@@ -20,7 +23,7 @@ export type Suggestion = {
   title: string;
   detail: string;
   /** another document of yours this points to (link, reference), and the line in it */
-  doc?: { id: string; title: string; line: number; /** a file on disk (can be cited, not linked) */ file?: string };
+  doc?: { id: string; title: string; line: number; /** a file on disk (can be cited, not linked) */ file?: string; /** this same document: gone to, not linked */ here?: boolean };
   /** a web address (only when the model was sure of it: it is checked before it is inserted) and a search for the topic */
   url?: string;
   query?: string;
@@ -258,7 +261,7 @@ export async function helpWith(inp: HelpInput, corpus: Doc[], folder = ""): Prom
     const type = ["link", "resource", "reference", "tone", "style", "consistency", "direction"].includes(s?.type) ? s.type : null;
     if (!type || typeof s.title !== "string") continue;
     const fileDoc = typeof s.doc === "string" && files.has(s.doc);
-    const doc = typeof s.doc === "string" && (titleOf.has(s.doc) || fileDoc) ? { id: s.doc, title: fileDoc ? (hits.find((h) => h.doc === s.doc)?.docTitle ?? s.doc) : titleOf.get(s.doc)!, line: Math.max(1, Number(s.line) || 1), ...(fileDoc ? { file: files.get(s.doc) } : {}) } : undefined;
+    const doc = typeof s.doc === "string" && (titleOf.has(s.doc) || fileDoc) ? { id: s.doc, title: fileDoc ? (hits.find((h) => h.doc === s.doc)?.docTitle ?? s.doc) : titleOf.get(s.doc)!, line: Math.max(1, Number(s.line) || 1), ...(fileDoc ? { file: files.get(s.doc) } : {}), ...(s.doc === inp.docId ? { here: true } : {}) } : undefined;
     if ((type === "link" || type === "reference") && !doc && !s.url && !s.query) continue;
     let tag: string | undefined;
     if (type === "direction") { // only a single, well-formed tag is kept
@@ -271,7 +274,7 @@ export async function helpWith(inp: HelpInput, corpus: Doc[], folder = ""): Prom
       // (named by what it is about, not by the model's wording of it, so a reworded repeat of something dismissed stays dismissed)
       id: typeof s.anchor === "string" && inp.passage.includes(s.anchor) && s.anchor.trim() ? `${type}:${s.anchor.trim().toLowerCase().slice(0, 40)}` : `${type}::${String(s.title).toLowerCase().slice(0, 30)}`,
       type,
-      anchor: typeof s.anchor === "string" && inp.passage.includes(s.anchor) ? s.anchor.slice(0, 80) : "",
+      anchor: typeof s.anchor === "string" && inp.passage.includes(s.anchor) ? wholeWords(s.anchor, 80) : "",
       title: String(s.title).slice(0, 80),
       detail: String(s.detail ?? "").slice(0, 260),
       doc,

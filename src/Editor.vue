@@ -987,6 +987,7 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
       <button class="rewrite" title="Rewrite the selection, or the block you're in (⌘K)" @click="startRewrite()">✦ Rewrite…</button>
     </div>
 
+    <div class="bodywrap">
     <div class="body" :class="mode" :style="{ gridTemplateColumns: cols }">
       <nav v-if="outlineOpen && !focus" class="outline" :class="{ float: narrow }" aria-label="Outline">
         <p v-if="!headings.length" class="none">Headings (# Title, ## Section) appear here.</p>
@@ -1064,8 +1065,9 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
           <p>{{ q.detail }}</p>
           <p v-if="q.doc" class="from" :title="q.doc.file">{{ q.doc.title }} · line {{ q.doc.line }}</p>
           <div class="cact">
-            <button v-if="(q.type === 'link' || q.type === 'reference' || q.type === 'resource') && ((q.doc && !q.doc.file) || q.url) && q.anchor" class="ghost sm" :disabled="!!hp.busy[q.id]" @click="applyLink(q)">{{ hp.busy[q.id] || "Insert link" }}</button>
-            <button v-if="q.doc && !q.doc.file" class="ghost sm" @click="emit('open-doc', q.doc.id)">Open</button>
+            <button v-if="(q.type === 'link' || q.type === 'reference' || q.type === 'resource') && ((q.doc && !q.doc.file && !q.doc.here) || q.url) && q.anchor" class="ghost sm" :disabled="!!hp.busy[q.id]" @click="applyLink(q)">{{ hp.busy[q.id] || "Insert link" }}</button>
+            <button v-if="q.doc && q.doc.here" class="ghost sm" @click="gotoLine(q.doc.line)">Go to line {{ q.doc.line }}</button>
+            <button v-else-if="q.doc && !q.doc.file" class="ghost sm" @click="emit('open-doc', q.doc.id)">Open</button>
             <button v-if="q.doc && q.doc.file" class="ghost sm" @click="openFileDoc(q)">Open file</button>
             <button v-if="q.query" class="ghost sm" @click="webSearch(q)">Search</button>
             <button v-if="q.fix" class="ghost sm gold" @click="applyFix(q)">Rewrite to fit</button>
@@ -1099,6 +1101,7 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
           </div>
         </div>
       </div>
+    </div>
     </div>
     <ExportPdf v-if="showPdf" :text="text" :title="title" :dir="docDir" @close="showPdf = false" />
     <div class="foot">
@@ -1167,7 +1170,8 @@ if (import.meta.env.DEV) (window as any).__ed = { view: () => view, rw, hp, star
 <style scoped>
 .ed { position: fixed; inset: 0; z-index: 1; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; font: 13px system-ui, sans-serif; }
 .ed > * { flex: none; }
-.ed > .body { flex: 1 1 0; overflow: hidden; }
+/* the panes fill a box whose height is certain in every engine */
+.ed > .bodywrap { flex: 1 1 0; min-height: 0; position: relative; overflow: hidden; }
 .top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 38px 16px 8px; border-bottom: 1px solid #1f232a; }
 .name { display: grid; gap: 1px; min-width: 0; flex: 1 1 200px; }
 .name strong { font: 600 15px system-ui, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1199,7 +1203,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .tools .rewrite { background: #2a2515; color: #e8c870; border-color: #5a4a22; }
 .tools .rewrite:hover { background: #352e18; }
 .grow { flex: 1; }
-.body { position: relative; display: grid; min-height: 0; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+.body { position: absolute; inset: 0; display: grid; min-height: 0; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
 .body.split { grid-template-columns: 1fr 1fr; }
 .pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid #1f232a; }
 .body:not(.split) .pane { border-right: 0; }
@@ -1320,7 +1324,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .strip .lane.who i:hover { outline: 1px solid #3a4352; }
 .strip .card .err { color: #e8a070; overflow: hidden; }
 .status { display: flex; gap: 16px; align-items: center; padding: 5px 16px; border-top: 1px solid #1f232a; color: #6d7280; font-size: 11.5px; background: #12151a; }
-.rwpanel { position: absolute; z-index: 6; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); background: #171a21; border: 1px solid #3a3f4a; border-radius: 14px; padding: 12px 14px 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); display: grid; gap: 10px; max-height: 70%; overflow: auto; }
+.rwpanel { position: absolute; z-index: 6; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); background: #171a21; border: 1px solid #3a3f4a; border-radius: 14px; padding: 12px 14px 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); display: flex; flex-direction: column; gap: 10px; max-height: calc(100% - 36px); overflow: auto; }
+/* in a short pane the diff gives way (it scrolls), so Accept and Discard are always in view */
+.rwpanel > * { flex: none; }
+.rwpanel > .diff { flex: 0 1 auto; min-height: 4.2em; }
 .rwhead { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
 .rwhead strong { font-size: 13px; color: #e8c870; }
 .rwsub { color: #7a7e89; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; font-style: italic; }
