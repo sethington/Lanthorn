@@ -2179,6 +2179,9 @@ function Scene() {
       if (how.includes("crane")) {
         camS = [camS[0], camS[1] + b * 9 * a, camS[2]];
         lookS = [lookS[0], lookS[1] + b * 2 * a, lookS[2]];
+        // a crane over something close would end up staring at the ground (or at open water): never tilt down past about 20 degrees (8 with nobody there: the horizon stays in the picture)
+        const hzC = Math.hypot(camS[0] - lookS[0], camS[2] - lookS[2]);
+        lookS = [lookS[0], Math.max(lookS[1], camS[1] - Math.max(hzC, 0.5) * ((R.figures as any[]).length ? 0.36 : 0.14)), lookS[2]];
       }
       if (how.includes("punch") || how.includes("zoom")) {
         const fwd = vnorm(vsub(lookS, camS));
