@@ -678,7 +678,7 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
     const group = /observer|group|crowd|figures|people|folk/.test(sj.ref);
     const sx = slotX[sj.position] ?? 0;
     if (group) {
-      for (let i = 0; i < 3; i++) figures.push({ ref: sj.ref, kind, pose: "standing", x: -3 + i * 3 + (r() - 0.5), z: -9 - r() * 3, yaw: (r() - 0.5) * 0.8, onMachine: false, walk: null, scale: kind === "eloi" ? 0.7 : 1 });
+      for (let i = 0; i < 3; i++) figures.push({ ref: sj.ref, kind, pose: "standing", x: -3 + i * 3 + (r() - 0.5), z: -4.2 - r() * 2.4 /* (near enough to read as people: at 9 to 12 metres they were specks) */, yaw: (r() - 0.5) * 0.8, onMachine: false, walk: null, scale: kind === "eloi" ? 0.7 : 1 });
       continue;
     }
     const walk = pose === "walking" ? ([sx - 2.4, -1.4, sx + 2.4, -1.4] as [number, number, number, number]) : null;
@@ -1099,6 +1099,9 @@ export function resolveScene(scene: Scene, bible: Bible, opts: { frames?: number
       return [cx, 1.1 * (people[0].kind === "creature" ? bodyH(people[0]) / 1.1 : people[0].scale ?? 1), cz];
     }
     if (people.length && onlyCreatures) return heart(); // (a wide shot of animals still looks at the animals)
+    // a wide shot outdoors with no machine to centre on: aim at the people standing near, wherever they have walked to (the scene's centre was an empty field)
+    const near = people.filter((g) => Math.hypot(g.x, g.z) < 6);
+    if (near.length && hero.kind === "none") return [near.reduce((a, g) => a + g.x, 0) / near.length, 0.95 * (near[0].kind === "creature" ? bodyH(near[0]) / 1.75 : near[0].scale ?? 1), near.reduce((a, g) => a + g.z, 0) / near.length];
     return [lookX, heroH * 0.5, 0];
   };
   const rigShot = (sh: Shot, p0: number, p1: number, i: number): CamShot => {
@@ -1338,7 +1341,7 @@ export function assetsNeeded(r: Resolved): { kind: string; id: string; res: stri
 }
 
 /** Bump when runtime/scene.tsx changes in a way that alters frames, so cached renders are redone. */
-export const RUNTIME_VERSION = "rt167";
+export const RUNTIME_VERSION = "rt168";
 
 /** Cache key: changes whenever the resolved plan or the runtime does. */
 export function sceneKey(r: Resolved): string {
