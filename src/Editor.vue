@@ -526,7 +526,8 @@ async function checkNow(force: boolean) {
     hpKey = key;
     if (!known) { hpAt = Date.now(); hp.checks++; }
     hp.items = res.suggestions.filter((q) => !dismissed.has(q.id));
-    hp.info = hp.items.length ? "" : `Nothing to suggest here (looked for ${res.terms.slice(0, 4).join(", ") || "related writing"}${res.hits ? `; ${res.hits} matching lines` : ""}).`;
+    const hidden = res.suggestions.length - hp.items.length;
+    hp.info = hp.items.length ? "" : hidden ? `Nothing new here: ${hidden === 1 ? "the one suggestion for this passage is one" : `the ${hidden} suggestions for this passage are ones`} you dismissed.` : `Nothing to suggest here (looked for ${res.terms.slice(0, 4).join(", ") || "related writing"}${res.hits ? `; ${res.hits} matching lines` : ""}).`;
   } catch (e) {
     if (gen !== hpGen) return;
     hp.err = e instanceof Error ? e.message : String(e);

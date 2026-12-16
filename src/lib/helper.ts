@@ -110,6 +110,8 @@ export function tasteNote(): string {
 }
 
 // ---- how a piece of writing sounds, measured
+// words ending -ed or -en that are not participles: "was fourteen", "is often", "are children" are not passives
+const NOT_PARTICIPLE = /^(?:\w+teen|seven|eleven|ten|often|then|when|even|between|indeed|need|bed|red|hundred|children|women|men|open|golden|wooden|woollen|sudden|garden|kitchen|heaven|listen|happen|seed|speed|weed|feed|bleed|breed|greed|deed|dozen|citizen|alien|queen|green|keen|screen|linen|omen|oxen|sodden|barren|maiden|burden|oxygen|specimen)$/i;
 export type Voice = { words: number; sentence: number; wordLen: number; long: number; contractions: number; first: number; second: number; questions: number; exclaims: number; passive: number; paragraph: number };
 export function voice(text: string): Voice {
   const plain = text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*_~|-]+/g, " ");
@@ -128,7 +130,7 @@ export function voice(text: string): Voice {
     second: per100((plain.match(/\b(?:you|your|yours)\b/gi) ?? []).length),
     questions: per100((plain.match(/\?/g) ?? []).length),
     exclaims: per100((plain.match(/!/g) ?? []).length),
-    passive: per100((plain.match(/\b(?:was|were|been|being|is|are|be)\s+\w+(?:ed|en)\b/gi) ?? []).length),
+    passive: per100((plain.match(/\b(?:was|were|been|being|is|are|be)\s+\w+(?:ed|en)\b/gi) ?? []).filter((m) => !NOT_PARTICIPLE.test(m.split(/\s+/)[1])).length),
     paragraph: Math.round(words.length / Math.max(1, paras.length)),
   };
 }
@@ -141,6 +143,7 @@ export function voiceNotes(p: Voice, here: Voice | null, past: Voice | null): st
   const keys: [keyof Voice, number, number][] = [["sentence", 5, 0.3], ["contractions", 1.5, 0.5], ["first", 1.5, 0.5], ["second", 1.5, 0.5], ["questions", 1, 0.6], ["exclaims", 0.8, 0.6], ["passive", 1.5, 0.5], ["long", 4, 0.4], ["paragraph", 40, 0.5]];
   for (const [k, abs, rel] of keys) {
     const a = p[k] as number, b = ref[k] as number;
+    if (k === "passive" && (a * p.words) / 100 < 1.5) continue; // (one "was seen" in a short passage is not a habit)
     if (Math.abs(a - b) >= abs && Math.abs(a - b) / Math.max(0.5, b) >= rel) {
       const other = past && past !== ref && past.words >= 300 ? `, your other writing ${past[k]}` : "";
       notes.push(`${LABEL[k]}: this passage ${a}, ${ref === here ? "the rest of this document" : "your other writing"} ${b}${other}`);
