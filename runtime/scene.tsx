@@ -2225,6 +2225,7 @@ function Scene() {
     }
     // the camera never sits inside or against a placed thing: unless it is looking at that thing, keep clear of it
     for (const a of R.assets as any[]) {
+      if (a.label === "growth") continue; // flowers and grass tufts are underfoot: stepping round each one walked the camera into the person it was filming
       const dx = camS[0] - a.pos[0];
       const dz = camS[2] - a.pos[2];
       const d = Math.hypot(dx, dz);
